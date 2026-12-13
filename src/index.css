@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Fraunces", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Space Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+
+  --color-med-stone: #F6EFE6;
+  --color-med-card: #FFFBF5;
+  --color-med-ink: #2C2621;
+  --color-med-muted: #6B5F55;
+  --color-med-border: #E4D8C8;
+  --color-med-terra: #A8442A;
+  --color-med-olive: #E3EAD8;
+  --color-med-olive-ink: #263B1E;
+  --color-med-honey: #F5E2B8;
+  --color-med-honey-ink: #593E0A;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #F6EFE6;
+    color: #2C2621;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}

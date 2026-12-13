@@ -1,0 +1,6 @@
+{
+  "name": "Zora — Evidence-Led AI Social Media Strategist",
+  "description": "Evidence-led AI Social Media Strategist and marketing decision workspace with deterministic analytics, immutable brand memory, and role-aware approvals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
