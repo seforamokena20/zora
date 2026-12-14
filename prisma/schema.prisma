@@ -1,0 +1,946 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../packages/db/src/generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum WorkspaceKind {
+  CUSTOMER
+  DEMO
+  @@map("workspace_kind")
+}
+
+enum WorkspaceStatus {
+  ACTIVE
+  DELETING
+  DELETED
+  @@map("workspace_status")
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  EDITOR
+  VIEWER
+  @@map("member_role")
+}
+
+enum MemberStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+  @@map("member_status")
+}
+
+enum BrandStatus {
+  ACTIVE
+  ARCHIVED
+  DELETING
+  @@map("brand_status")
+}
+
+enum FactProvenance {
+  USER_PROFILE
+  USER_EDIT
+  DOCUMENT
+  IMPORT
+  AI_PROPOSAL
+  @@map("fact_provenance")
+}
+
+enum FactVerificationStatus {
+  CONFIRMED
+  DISPUTED
+  SUPERSEDED
+  @@map("fact_verification_status")
+}
+
+enum ProposalStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  EXPIRED
+  @@map("proposal_status")
+}
+
+enum MemoryVersionSource {
+  USER_PROFILE
+  USER_EDIT
+  CONFIRMED_AI_PROPOSAL
+  @@map("memory_version_source")
+}
+
+enum StrategyStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  SUPERSEDED
+  @@map("strategy_status")
+}
+
+enum AiWorkflow {
+  STRATEGY_GENERATION
+  RECOMMENDATION_GENERATION
+  @@map("ai_workflow")
+}
+
+enum AiRunStatus {
+  RUNNING
+  PROPOSAL_READY
+  COMPLETED
+  FAILED
+  CANCELLED
+  @@map("ai_run_status")
+}
+
+enum UsageReservationStatus {
+  RESERVED
+  SETTLED
+  OUTCOME_UNKNOWN
+  RELEASED
+  @@map("usage_reservation_status")
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+  @@map("idempotency_status")
+}
+
+enum Provider {
+  OPENAI
+  GOOGLE_GEMINI
+  ANTHROPIC
+  @@map("provider")
+}
+
+enum ProviderCredentialStatus {
+  ACTIVE
+  REVOKED
+  ROTATION_REQUIRED
+  @@map("provider_credential_status")
+}
+
+enum ApprovalSubjectType {
+  STRATEGY_VERSION
+  RECOMMENDATION
+  EXPERIMENT
+  @@map("approval_subject_type")
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CHANGES_REQUESTED
+  EXPIRED
+  SUPERSEDED
+  @@map("approval_status")
+}
+
+enum AuditActorType {
+  USER
+  SYSTEM
+  OPERATOR
+  @@map("audit_actor_type")
+}
+
+enum SocialAccountStatus {
+  PENDING
+  CONNECTED
+  EXPIRED
+  REVOKED
+  ERROR
+  @@map("social_account_status")
+}
+
+enum WebhookEventStatus {
+  RECEIVED
+  VERIFIED
+  PROCESSED
+  REJECTED
+  FAILED
+  @@map("webhook_event_status")
+}
+
+enum CsvImportStatus {
+  PREVIEWED
+  PROCESSING
+  CONFIRMED
+  FAILED
+  ARCHIVED
+  @@map("csv_import_status")
+}
+
+enum PillarTagStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  @@map("pillar_tag_status")
+}
+
+enum AnalysisComputationStatus {
+  COMPLETED
+  INSUFFICIENT
+  NOT_COMPUTED
+  @@map("analysis_computation_status")
+}
+
+enum RecommendationStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  SUPERSEDED
+  @@map("recommendation_status")
+}
+
+enum ExperimentStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  RUNNING
+  COMPLETED
+  INCONCLUSIVE
+  CANCELLED
+  @@map("experiment_status")
+}
+
+enum ExperimentDesignStatus {
+  ESTIMABLE
+  DESIGN_NOT_ESTIMABLE
+  INCONCLUSIVE
+  @@map("experiment_design_status")
+}
+
+enum PlannedSlotStatus {
+  PLANNED
+  BOUND
+  SKIPPED
+  @@map("planned_slot_status")
+}
+
+model User {
+  id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clerkSubject String            @unique @map("clerk_subject")
+  email        String?
+  displayName  String?           @map("display_name")
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  memberships  WorkspaceMember[]
+  createdWorkspaces Workspace[] @relation("WorkspaceCreator")
+  factsCreated BrandFact[] @relation("BrandFactCreator")
+  proposalsCreated BrandFactProposal[] @relation("ProposalCreator")
+  proposalsDecided BrandFactProposal[] @relation("ProposalDecider")
+  memoryVersionsCreated BrandMemoryVersion[] @relation("MemoryVersionCreator")
+  strategyVersionsCreated StrategyVersion[] @relation("StrategyVersionCreator")
+  aiRunsInitiated AiRun[] @relation("AiRunInitiator")
+  idempotencyRecords IdempotencyRecord[] @relation("IdempotencyActor")
+  usageReservations UsageReservation[] @relation("UsageActor")
+  providerCredentialsCreated ProviderCredential[] @relation("CredentialCreator")
+  approvalsRequested Approval[] @relation("ApprovalRequester")
+  approvalsDecided Approval[] @relation("ApprovalDecider")
+  socialAccountsConnected SocialAccount[] @relation("SocialAccountConnector")
+
+  @@map("users")
+}
+
+model Workspace {
+  id                    String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                  String
+  slug                  String                 @unique
+  createdBy             String?                @map("created_by") @db.Uuid
+  creator               User?                  @relation("WorkspaceCreator", fields: [createdBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  kind                  WorkspaceKind
+  aiEnabled             Boolean                @default(false) @map("ai_enabled")
+  status                WorkspaceStatus        @default(ACTIVE)
+  writeGeneration       BigInt                 @default(1) @map("write_generation")
+  deletionStartedAt     DateTime?              @map("deletion_started_at") @db.Timestamptz(6)
+  deletedAt             DateTime?              @map("deleted_at") @db.Timestamptz(6)
+  createdAt             DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  dailyTokenLimit       Int                    @default(0) @map("daily_token_limit")
+  monthlyTokenLimit     Int                    @default(0) @map("monthly_token_limit")
+  dailyRequestLimit     Int                    @default(0) @map("daily_request_limit")
+  memberships           WorkspaceMember[]
+  brands                Brand[]
+  aiRuns                AiRun[]
+  usageReservations     UsageReservation[]
+  idempotencyRecords    IdempotencyRecord[]
+  providerCredentials   ProviderCredential[]
+  approvals             Approval[]
+  auditEvents           AuditEvent[]
+  socialAccounts        SocialAccount[]
+  csvImports            CsvImport[]
+  contentPillars        ContentPillar[]
+  publishedPosts        PublishedPost[]
+  metricSnapshots       MetricSnapshot[]
+  analysisResults       AnalysisResult[]
+  recommendations      Recommendation[]
+  experiments           Experiment[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId String      @map("workspace_id") @db.Uuid
+  userId      String      @map("user_id") @db.Uuid
+  role        MemberRole
+  status      MemberStatus @default(ACTIVE)
+  joinedAt    DateTime    @default(now()) @map("joined_at") @db.Timestamptz(6)
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([workspaceId, userId])
+  @@unique([workspaceId, id])
+  @@map("workspace_members")
+}
+
+model Brand {
+  id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId     String      @map("workspace_id") @db.Uuid
+  name            String
+  industry        String
+  description     String
+  websiteUrl      String?     @map("website_url")
+  timezone        String      @default("UTC")
+  primaryLanguage String      @default("en") @map("primary_language")
+  status          BrandStatus @default(ACTIVE)
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  workspace       Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facts           BrandFact[]
+  factProposals   BrandFactProposal[]
+  memoryVersions  BrandMemoryVersion[]
+  strategies      Strategy[]
+  strategyVersions StrategyVersion[]
+  aiRuns          AiRun[]
+  approvals       Approval[]
+  auditEvents     AuditEvent[]
+  socialAccounts  SocialAccount[]
+  contentPillars  ContentPillar[]
+  publishedPosts  PublishedPost[]
+  csvImports      CsvImport[]
+  metricSnapshots MetricSnapshot[]
+  analysisResults AnalysisResult[]
+  evidenceItems   EvidenceItem[]
+  recommendations Recommendation[]
+  experiments     Experiment[]
+
+  @@unique([workspaceId, id])
+  @@map("brands")
+}
+
+model BrandFact {
+  id                   String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId          String                  @map("workspace_id") @db.Uuid
+  brandId              String                  @map("brand_id") @db.Uuid
+  factKey              String                  @map("fact_key")
+  value                Json                    @map("value_json") @db.JsonB
+  provenance           FactProvenance
+  verificationStatus   FactVerificationStatus  @default(CONFIRMED) @map("verification_status")
+  sourceDocumentId     String?                 @map("source_document_id") @db.Uuid
+  sourceReference      Json?                   @map("source_reference_json") @db.JsonB
+  createdBy            String                  @map("created_by") @db.Uuid
+  creator              User                    @relation("BrandFactCreator", fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  createdAt            DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  supersedesFactId     String?                 @map("supersedes_fact_id") @db.Uuid
+  validFrom            DateTime?               @map("valid_from") @db.Timestamptz(6)
+  validTo              DateTime?               @map("valid_to") @db.Timestamptz(6)
+  brand                Brand                   @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  supersedes           BrandFact?              @relation("FactSupersession", fields: [workspaceId, brandId, supersedesFactId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+  supersededBy         BrandFact[]             @relation("FactSupersession")
+  versionMemberships   MemoryVersionFact[]
+  confirmedProposals   BrandFactProposal[]      @relation("ConfirmedProposalFact")
+
+  @@unique([workspaceId, brandId, id])
+  @@map("brand_facts")
+}
+
+model BrandFactProposal {
+  id                String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId       String       @map("workspace_id") @db.Uuid
+  brandId           String       @map("brand_id") @db.Uuid
+  candidateFactKey  String       @map("candidate_fact_key")
+  candidateValue    Json         @map("candidate_value_json") @db.JsonB
+  provenance        Json         @map("provenance_json") @db.JsonB
+  status            ProposalStatus @default(PENDING)
+  createdBy         String       @map("created_by") @db.Uuid
+  creator           User         @relation("ProposalCreator", fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  decidedBy         String?      @map("decided_by") @db.Uuid
+  decider           User?        @relation("ProposalDecider", fields: [decidedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  decidedAt         DateTime?    @map("decided_at") @db.Timestamptz(6)
+  decisionNote      String?      @map("decision_note")
+  confirmedFactId   String?      @map("confirmed_fact_id") @db.Uuid
+  brand             Brand        @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  confirmedFact     BrandFact?   @relation("ConfirmedProposalFact", fields: [workspaceId, brandId, confirmedFactId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([workspaceId, brandId, id])
+  @@map("brand_fact_proposals")
+}
+
+model BrandMemoryVersion {
+  id          String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId String               @map("workspace_id") @db.Uuid
+  brandId     String               @map("brand_id") @db.Uuid
+  version     Int
+  source      MemoryVersionSource
+  changeSummary String             @map("change_summary")
+  createdBy   String               @map("created_by") @db.Uuid
+  creator     User                 @relation("MemoryVersionCreator", fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand       Brand                @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  factLinks   MemoryVersionFact[]
+  strategies  StrategyVersion[]
+
+  @@unique([workspaceId, brandId, version])
+  @@unique([workspaceId, brandId, id])
+  @@map("brand_memory_versions")
+}
+
+model MemoryVersionFact {
+  workspaceId          String            @map("workspace_id") @db.Uuid
+  brandId              String            @map("brand_id") @db.Uuid
+  memoryVersionId      String            @map("memory_version_id") @db.Uuid
+  factId               String            @map("fact_id") @db.Uuid
+  memoryVersion        BrandMemoryVersion @relation(fields: [workspaceId, brandId, memoryVersionId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+  fact                 BrandFact          @relation(fields: [workspaceId, brandId, factId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([memoryVersionId, factId])
+  @@unique([workspaceId, brandId, memoryVersionId, factId])
+  @@map("memory_version_facts")
+}
+
+model Strategy {
+  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId      String            @map("workspace_id") @db.Uuid
+  brandId          String            @map("brand_id") @db.Uuid
+  name             String
+  status           String            @default("ACTIVE")
+  currentVersionId String?           @map("current_version_id") @db.Uuid
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand            Brand             @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  versions         StrategyVersion[]
+
+  @@unique([workspaceId, brandId, id])
+  @@map("strategies")
+}
+
+model StrategyVersion {
+  id                    String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId           String        @map("workspace_id") @db.Uuid
+  brandId               String        @map("brand_id") @db.Uuid
+  strategyId            String        @map("strategy_id") @db.Uuid
+  version               Int
+  strategyJson          Json          @map("strategy_json") @db.JsonB
+  brandMemoryVersionId  String        @map("brand_memory_version_id") @db.Uuid
+  aiRunId               String        @map("ai_run_id") @db.Uuid
+  modelProvider         String        @map("model_provider")
+  modelName             String        @map("model_name")
+  promptHash            String        @map("prompt_hash")
+  createdBy             String        @map("created_by") @db.Uuid
+  creator               User          @relation("StrategyVersionCreator", fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  canonicalPayloadHash  String        @map("canonical_payload_hash")
+  status                StrategyStatus @default(DRAFT)
+  approvedAt            DateTime?     @map("approved_at") @db.Timestamptz(6)
+  rejectedAt            DateTime?     @map("rejected_at") @db.Timestamptz(6)
+  supersededAt          DateTime?     @map("superseded_at") @db.Timestamptz(6)
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand                 Brand         @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction, map: "strategy_versions_workspace_brand_fkey")
+  strategy              Strategy      @relation(fields: [workspaceId, brandId, strategyId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+  memoryVersion         BrandMemoryVersion @relation(fields: [workspaceId, brandId, brandMemoryVersionId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+  aiRun                 AiRun         @relation(fields: [workspaceId, brandId, aiRunId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([workspaceId, strategyId, version])
+  @@unique([workspaceId, brandId, id])
+  @@map("strategy_versions")
+}
+
+model AiRun {
+  id                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId       String      @map("workspace_id") @db.Uuid
+  brandId           String      @map("brand_id") @db.Uuid
+  workflow          AiWorkflow
+  status            AiRunStatus @default(RUNNING)
+  input             Json        @map("input_json") @db.JsonB
+  outputReference   Json?       @map("output_reference") @db.JsonB
+  modelProvider     String      @map("model_provider")
+  modelName         String      @map("model_name")
+  promptHash        String      @map("prompt_hash")
+  contractVersion   String      @map("contract_version")
+  initiatedBy       String      @map("initiated_by") @db.Uuid
+  initiator         User        @relation("AiRunInitiator", fields: [initiatedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  startedAt         DateTime    @default(now()) @map("started_at") @db.Timestamptz(6)
+  completedAt       DateTime?   @map("completed_at") @db.Timestamptz(6)
+  errorCode         String?     @map("error_code")
+  errorSummary      String?     @map("error_summary")
+  workspace         Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  brand             Brand      @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  events            AiRunEvent[]
+  usageReservations UsageReservation[]
+  strategyVersions  StrategyVersion[]
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, brandId, id])
+  @@map("ai_runs")
+}
+
+model AiRunEvent {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  aiRunId     String   @map("ai_run_id") @db.Uuid
+  sequence    Int
+  eventType   String   @map("event_type")
+  payload     Json     @map("payload_json") @db.JsonB
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  aiRun       AiRun    @relation(fields: [workspaceId, aiRunId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([aiRunId, sequence])
+  @@map("ai_run_events")
+}
+
+model UsageReservation {
+  id                       String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId              String                 @map("workspace_id") @db.Uuid
+  actorId                  String?                @map("actor_id") @db.Uuid
+  aiRunId                  String?                @map("ai_run_id") @db.Uuid
+  idempotencyRecordId      String?                @unique @map("idempotency_record_id") @db.Uuid
+  provider                 Provider
+  model                    String
+  reservedInputTokens      Int                    @map("reserved_input_tokens")
+  reservedOutputTokens     Int                    @map("reserved_output_tokens")
+  reservedRequests         Int                    @default(1) @map("reserved_requests")
+  actualInputTokens        Int?                   @map("actual_input_tokens")
+  actualOutputTokens       Int?                   @map("actual_output_tokens")
+  actualRequests           Int?                   @map("actual_requests")
+  estimatedCostDisplay     String?                @map("estimated_cost_display")
+  status                   UsageReservationStatus @default(RESERVED)
+  leaseGeneration          BigInt                 @map("lease_generation")
+  workspaceWriteGeneration BigInt                 @map("workspace_write_generation")
+  createdAt                DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  settledAt                DateTime?              @map("settled_at") @db.Timestamptz(6)
+  workspace                Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  actor                    User?                  @relation("UsageActor", fields: [actorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  aiRun                    AiRun?                 @relation(fields: [workspaceId, aiRunId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  idempotencyRecord        IdempotencyRecord?     @relation(fields: [workspaceId, idempotencyRecordId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([workspaceId, id])
+  @@map("usage_reservations")
+}
+
+model IdempotencyRecord {
+  id                        String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId               String            @map("workspace_id") @db.Uuid
+  actorId                   String            @map("actor_id") @db.Uuid
+  actor                     User              @relation("IdempotencyActor", fields: [actorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  route                     String
+  key                       String
+  workspaceWriteGeneration  BigInt            @map("workspace_write_generation")
+  requestHash               String            @map("request_hash")
+  status                    IdempotencyStatus @default(IN_PROGRESS)
+  leaseOwner                String?           @map("lease_owner") @db.Uuid
+  leaseGeneration           BigInt            @default(0) @map("lease_generation")
+  leaseExpiresAt            DateTime?         @map("lease_expires_at") @db.Timestamptz(6)
+  attemptCount              Int               @default(0) @map("attempt_count")
+  responseStatus            Int?              @map("response_status")
+  responseReference         Json?             @map("response_reference") @db.JsonB
+  errorCode                 String?           @map("error_code")
+  expiresAt                 DateTime          @map("expires_at") @db.Timestamptz(6)
+  createdAt                 DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  completedAt               DateTime?         @map("completed_at") @db.Timestamptz(6)
+  workspace                 Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  usageReservations         UsageReservation[]
+
+  @@unique([workspaceId, actorId, route, key])
+  @@unique([workspaceId, id])
+  @@map("idempotency_records")
+}
+
+model ProviderCredential {
+  id                    String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId           String                  @map("workspace_id") @db.Uuid
+  createdBy             String                  @map("created_by") @db.Uuid
+  creator               User                    @relation("CredentialCreator", fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  provider              Provider
+  label                 String
+  keyCiphertext         Bytes                   @map("key_ciphertext")
+  nonce                 Bytes
+  authTag               Bytes                   @map("auth_tag")
+  wrappedDek            Bytes                   @map("wrapped_dek")
+  encryptionKeyVersion  String                  @map("encryption_key_version")
+  lastFour              String?                 @map("last_four")
+  status                ProviderCredentialStatus @default(ACTIVE)
+  createdAt             DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  revokedAt             DateTime?               @map("revoked_at") @db.Timestamptz(6)
+  workspace             Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([workspaceId, id])
+  @@map("provider_credentials")
+}
+
+model Approval {
+  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId    String              @map("workspace_id") @db.Uuid
+  brandId        String              @map("brand_id") @db.Uuid
+  subjectType    ApprovalSubjectType @map("subject_type")
+  subjectId      String              @map("subject_id") @db.Uuid
+  subjectVersion String              @map("subject_version")
+  payloadHash    String              @map("payload_hash")
+  status         ApprovalStatus      @default(PENDING)
+  requestedBy    String              @map("requested_by") @db.Uuid
+  requester      User                @relation("ApprovalRequester", fields: [requestedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  decidedBy      String?             @map("decided_by") @db.Uuid
+  decider        User?               @relation("ApprovalDecider", fields: [decidedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  decisionNote   String?             @map("decision_note")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  decidedAt      DateTime?           @map("decided_at") @db.Timestamptz(6)
+  expiresAt      DateTime?           @map("expires_at") @db.Timestamptz(6)
+  workspace      Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  brand          Brand                @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  @@unique([workspaceId, brandId, id])
+  @@map("approvals")
+}
+
+model AuditEvent {
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId  String         @map("workspace_id") @db.Uuid
+  brandId      String?        @map("brand_id") @db.Uuid
+  actorType    AuditActorType @map("actor_type")
+  actorId      String?        @map("actor_id") @db.Uuid
+  action       String
+  resourceType String         @map("resource_type")
+  resourceId   String?        @map("resource_id") @db.Uuid
+  metadata     Json           @default("{}") @map("metadata_json") @db.JsonB
+  requestId    String?        @map("request_id") @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  workspace    Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  brand        Brand?         @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@map("audit_events")
+}
+
+model SocialAccount {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId       String             @map("workspace_id") @db.Uuid
+  brandId           String             @map("brand_id") @db.Uuid
+  platform          String
+  externalAccountId String             @map("external_account_id")
+  displayName       String?            @map("display_name")
+  status            SocialAccountStatus @default(PENDING)
+  encryptedCredentialReference String? @map("encrypted_credential_reference")
+  connectedBy       String?            @map("connected_by") @db.Uuid
+  connector         User?              @relation("SocialAccountConnector", fields: [connectedBy], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  workspace         Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  brand             Brand              @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([workspaceId, brandId, platform, externalAccountId])
+  @@map("social_accounts")
+}
+
+model WebhookEvent {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId       String?           @map("workspace_id") @db.Uuid
+  provider          String
+  providerEventId   String            @map("provider_event_id")
+  signatureValid    Boolean           @map("signature_valid")
+  receivedAt        DateTime          @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt       DateTime?         @map("processed_at") @db.Timestamptz(6)
+  status            WebhookEventStatus @default(RECEIVED)
+  payloadHash       String            @map("payload_hash")
+  redactedPayload   Json              @map("redacted_payload_json") @db.JsonB
+
+  @@unique([provider, providerEventId])
+  @@map("webhook_events")
+}
+
+model ContentPillar {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  brandId     String   @map("brand_id") @db.Uuid
+  name        String
+  normalizedName String @map("normalized_name")
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  brand       Brand    @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tags        PostPillarTag[]
+
+  @@unique([workspaceId, brandId, id])
+  @@unique([workspaceId, brandId, normalizedName])
+  @@map("content_pillars")
+}
+
+model PublishedPost {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId    String   @map("workspace_id") @db.Uuid
+  brandId        String   @map("brand_id") @db.Uuid
+  platform       String
+  externalPostId String?  @map("external_post_id")
+  postUrl        String?  @map("post_url")
+  caption        String?
+  format         String?
+  publishedAt    DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand          Brand    @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  snapshots      MetricSnapshot[]
+  tags           PostPillarTag[]
+  importedRows   CsvImportRow[]
+  experimentAssignments ExperimentAssignment[]
+
+  @@unique([workspaceId, brandId, id])
+  @@map("published_posts")
+}
+
+model PostPillarTag {
+  workspaceId String          @map("workspace_id") @db.Uuid
+  brandId     String          @map("brand_id") @db.Uuid
+  postId      String          @map("post_id") @db.Uuid
+  pillarId    String          @map("pillar_id") @db.Uuid
+  status      PillarTagStatus @default(PENDING)
+  source      String          @default("USER")
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  decidedAt   DateTime?       @map("decided_at") @db.Timestamptz(6)
+  post        PublishedPost   @relation(fields: [workspaceId, brandId, postId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+  pillar      ContentPillar   @relation(fields: [workspaceId, brandId, pillarId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([postId, pillarId])
+  @@unique([workspaceId, brandId, postId, pillarId])
+  @@map("post_pillar_tags")
+}
+
+model CsvImport {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId     String         @map("workspace_id") @db.Uuid
+  brandId         String         @map("brand_id") @db.Uuid
+  createdBy       String         @map("created_by") @db.Uuid
+  status          CsvImportStatus @default(PREVIEWED)
+  observedAt      DateTime       @map("observed_at") @db.Timestamptz(6)
+  mappingVersion  String         @map("mapping_version")
+  fileSha256      String         @map("file_sha256")
+  rowCount        Int            @map("row_count")
+  leaseGeneration BigInt         @default(0) @map("lease_generation")
+  leaseExpiresAt  DateTime?      @map("lease_expires_at") @db.Timestamptz(6)
+  errorCode       String?        @map("error_code")
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  confirmedAt     DateTime?      @map("confirmed_at") @db.Timestamptz(6)
+  workspace       Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  brand           Brand         @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  rows            CsvImportRow[]
+  snapshots       MetricSnapshot[]
+
+  @@unique([workspaceId, brandId, id])
+  @@map("csv_imports")
+}
+
+model CsvImportRow {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId String    @map("workspace_id") @db.Uuid
+  brandId     String    @map("brand_id") @db.Uuid
+  importId    String    @map("import_id") @db.Uuid
+  rowNumber   Int       @map("row_number")
+  rowHash     String    @map("row_hash")
+  rawRow      Json      @map("raw_row_json") @db.JsonB
+  postId      String?   @map("post_id") @db.Uuid
+  errorCode   String?   @map("error_code")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  import      CsvImport @relation(fields: [workspaceId, brandId, importId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+  post        PublishedPost? @relation(fields: [workspaceId, brandId, postId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([importId, rowNumber])
+  @@unique([workspaceId, brandId, id])
+  @@map("csv_import_rows")
+}
+
+model MetricSnapshot {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId     String       @map("workspace_id") @db.Uuid
+  brandId         String       @map("brand_id") @db.Uuid
+  postId          String       @map("post_id") @db.Uuid
+  importId        String       @map("import_id") @db.Uuid
+  observedAt      DateTime     @map("observed_at") @db.Timestamptz(6)
+  windowDays      Int?         @map("window_days")
+  metricKind      String       @map("metric_kind")
+  metricValue     Decimal?     @map("metric_value") @db.Decimal(24, 6)
+  numerator       Decimal?     @db.Decimal(24, 6)
+  denominator     Decimal?     @db.Decimal(24, 6)
+  rawMetric       Json         @map("raw_metric_json") @db.JsonB
+  definitionVersion String     @map("definition_version")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand           Brand        @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  workspace       Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  post            PublishedPost @relation(fields: [workspaceId, brandId, postId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+  import          CsvImport    @relation(fields: [workspaceId, brandId, importId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([workspaceId, brandId, id])
+  @@index([workspaceId, brandId, metricKind, observedAt])
+  @@map("metric_snapshots")
+}
+
+model AnalysisResult {
+  id                 String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId        String                    @map("workspace_id") @db.Uuid
+  brandId            String                    @map("brand_id") @db.Uuid
+  analysisKind       String                    @map("analysis_kind")
+  methodVersion      String                    @map("method_version")
+  computationStatus  AnalysisComputationStatus @map("computation_status")
+  confidenceLabel    String                    @map("confidence_label")
+  resultJson         Json                      @map("result_json") @db.JsonB
+  diagnosticsJson    Json                      @map("diagnostics_json") @db.JsonB
+  inputHash          String                    @map("input_hash")
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand              Brand                     @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  workspace          Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  evidence           EvidenceItem[]
+  recommendations    Recommendation[]
+
+  @@unique([workspaceId, brandId, id])
+  @@map("analysis_results")
+}
+
+model EvidenceItem {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId     String         @map("workspace_id") @db.Uuid
+  brandId         String         @map("brand_id") @db.Uuid
+  analysisResultId String        @map("analysis_result_id") @db.Uuid
+  evidenceKey     String         @map("evidence_key")
+  payload         Json           @map("payload_json") @db.JsonB
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand           Brand          @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  analysisResult  AnalysisResult @relation(fields: [workspaceId, brandId, analysisResultId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+  recommendations RecommendationEvidence[]
+
+  @@unique([workspaceId, brandId, id])
+  @@unique([workspaceId, brandId, analysisResultId, evidenceKey])
+  @@map("evidence_items")
+}
+
+model Recommendation {
+  id                String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId       String               @map("workspace_id") @db.Uuid
+  brandId           String               @map("brand_id") @db.Uuid
+  analysisResultId  String               @map("analysis_result_id") @db.Uuid
+  status            RecommendationStatus @default(DRAFT)
+  finding           Json                 @map("finding_json") @db.JsonB
+  hypothesis        String?
+  rationale         String?
+  suggestedAction   String?              @map("suggested_action")
+  createdBy         String               @map("created_by") @db.Uuid
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand             Brand                @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  workspace         Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  analysisResult    AnalysisResult       @relation(fields: [workspaceId, brandId, analysisResultId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+  evidence          RecommendationEvidence[]
+
+  @@unique([workspaceId, brandId, id])
+  @@map("recommendations")
+}
+
+model RecommendationEvidence {
+  workspaceId       String         @map("workspace_id") @db.Uuid
+  brandId           String         @map("brand_id") @db.Uuid
+  recommendationId  String         @map("recommendation_id") @db.Uuid
+  evidenceItemId    String         @map("evidence_item_id") @db.Uuid
+  recommendation    Recommendation @relation(fields: [workspaceId, brandId, recommendationId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+  evidenceItem      EvidenceItem   @relation(fields: [workspaceId, brandId, evidenceItemId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([recommendationId, evidenceItemId])
+  @@unique([workspaceId, brandId, recommendationId, evidenceItemId])
+  @@map("recommendation_evidence")
+}
+
+model Experiment {
+  id                 String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId        String                @map("workspace_id") @db.Uuid
+  brandId            String                @map("brand_id") @db.Uuid
+  name               String
+  status             ExperimentStatus       @default(DRAFT)
+  designStatus       ExperimentDesignStatus @map("design_status")
+  primaryMetric      String                @map("primary_metric")
+  guardrailsJson     Json                  @map("guardrails_json") @db.JsonB
+  plannerJson        Json                  @map("planner_json") @db.JsonB
+  randomizationMethod String               @map("randomization_method")
+  randomizationSeed  BigInt                @map("randomization_seed")
+  plannedStartAt     DateTime?             @map("planned_start_at") @db.Timestamptz(6)
+  createdBy          String                @map("created_by") @db.Uuid
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  brand              Brand                 @relation(fields: [workspaceId, brandId], references: [workspaceId, id], onDelete: Restrict, onUpdate: NoAction)
+  workspace          Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  variants           ExperimentVariant[]
+  slots              ExperimentPlannedSlot[]
+  assignments        ExperimentAssignment[]
+
+  @@unique([workspaceId, brandId, id])
+  @@map("experiments")
+}
+
+model ExperimentVariant {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId   String     @map("workspace_id") @db.Uuid
+  brandId       String     @map("brand_id") @db.Uuid
+  experimentId  String     @map("experiment_id") @db.Uuid
+  name          String
+  isControl     Boolean    @default(false) @map("is_control")
+  treatmentJson Json       @map("treatment_json") @db.JsonB
+  experiment    Experiment @relation(fields: [workspaceId, brandId, experimentId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+  slots         ExperimentPlannedSlot[]
+  assignments   ExperimentAssignment[]
+
+  @@unique([workspaceId, brandId, id])
+  @@unique([workspaceId, brandId, experimentId, id])
+  @@map("experiment_variants")
+}
+
+model ExperimentPlannedSlot {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId    String           @map("workspace_id") @db.Uuid
+  brandId        String           @map("brand_id") @db.Uuid
+  experimentId   String           @map("experiment_id") @db.Uuid
+  variantId      String           @map("variant_id") @db.Uuid
+  slotNumber     Int              @map("slot_number")
+  plannedAt      DateTime         @map("planned_at") @db.Timestamptz(6)
+  status         PlannedSlotStatus @default(PLANNED)
+  boundPostId    String?          @map("bound_post_id") @db.Uuid
+  experiment     Experiment       @relation(fields: [workspaceId, brandId, experimentId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction, map: "experiment_planned_slots_experiment_fkey")
+  variant        ExperimentVariant @relation(fields: [workspaceId, brandId, experimentId, variantId], references: [workspaceId, brandId, experimentId, id], onDelete: Restrict, onUpdate: NoAction, map: "experiment_planned_slots_variant_fkey")
+  assignment     ExperimentAssignment?
+
+  @@unique([workspaceId, brandId, id])
+  @@unique([workspaceId, brandId, experimentId, slotNumber])
+  @@map("experiment_planned_slots")
+}
+
+model ExperimentAssignment {
+  id           String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId  String                @map("workspace_id") @db.Uuid
+  brandId      String                @map("brand_id") @db.Uuid
+  experimentId String                @map("experiment_id") @db.Uuid
+  slotId       String                @map("slot_id") @db.Uuid
+  variantId    String                @map("variant_id") @db.Uuid
+  postId       String                @map("post_id") @db.Uuid
+  assignedAt   DateTime              @default(now()) @map("assigned_at") @db.Timestamptz(6)
+  method       String                @default("PREPLANNED_SLOT")
+  experiment   Experiment            @relation(fields: [workspaceId, brandId, experimentId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction, map: "experiment_assignments_experiment_fkey")
+  slot         ExperimentPlannedSlot @relation(fields: [workspaceId, brandId, slotId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction, map: "experiment_assignments_slot_fkey")
+  variant      ExperimentVariant     @relation(fields: [workspaceId, brandId, experimentId, variantId], references: [workspaceId, brandId, experimentId, id], onDelete: Restrict, onUpdate: NoAction, map: "experiment_assignments_variant_fkey")
+  post         PublishedPost         @relation(fields: [workspaceId, brandId, postId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([workspaceId, brandId, id])
+  @@unique([workspaceId, brandId, slotId])
+  @@unique([workspaceId, brandId, experimentId, postId])
+  @@map("experiment_assignments")
+}

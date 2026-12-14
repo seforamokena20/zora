@@ -1,0 +1,12 @@
+{
+  "name": "@zora/domain",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "lint": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts"
+  }
+}

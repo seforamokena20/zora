@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { LogOut, Plus, Settings } from 'lucide-react';
+import { UserButton } from '@clerk/react';
 import {
   SEED_ANALYSES,
   SEED_APPROVALS,
@@ -22,13 +23,15 @@ import {
   authenticateSession,
   canPerformWrite,
   clearInMemorySession,
-  computePseudoSha256,
+  computeDeterministicHash,
   createIdempotencyKey,
 } from './lib/api-client';
 import type {
   AiProvider,
+  AnalysisResult,
   ApprovalItem,
   AuthMethod,
+  Brand,
   BrandFact,
   BrandFactProposal,
   BrandMemoryVersion,
@@ -43,19 +46,20 @@ import type {
   StrategyVersion,
   UsageReservation,
   Workspace,
+  WorkspaceKind,
   WorkspaceMember,
 } from './types/zora';
-import { AuthGateway } from './components/AuthGateway';
-import { OverviewScreen } from './components/OverviewScreen';
-import { BrandIntelligenceScreen } from './components/BrandIntelligenceScreen';
-import { StrategyStudioScreen } from './components/StrategyStudioScreen';
-import { AnalyticsScreen } from './components/AnalyticsScreen';
-import { RecommendationsScreen } from './components/RecommendationsScreen';
-import { ExperimentsScreen } from './components/ExperimentsScreen';
-import { ApprovalsScreen } from './components/ApprovalsScreen';
-import { SettingsScreen } from './components/SettingsScreen';
-import { EvidenceDrawer } from './components/EvidenceDrawer';
-import { CsvImportModal } from './components/CsvImportModal';
+import { AuthGateway } from './components/auth/AuthGateway';
+import { OverviewScreen } from './components/screens/OverviewScreen';
+import { BrandIntelligenceScreen } from './components/screens/BrandIntelligenceScreen';
+import { StrategyStudioScreen } from './components/screens/StrategyStudioScreen';
+import { AnalyticsScreen } from './components/screens/AnalyticsScreen';
+import { RecommendationsScreen } from './components/screens/RecommendationsScreen';
+import { ExperimentsScreen } from './components/screens/ExperimentsScreen';
+import { ApprovalsScreen } from './components/screens/ApprovalsScreen';
+import { SettingsScreen } from './components/screens/SettingsScreen';
+import { EvidenceDrawer } from './components/overlays/EvidenceDrawer';
+import { CsvImportModal } from './components/overlays/CsvImportModal';
 import { RoleTag } from './components/ui/Badges';
 
 type NavTab =
@@ -68,15 +72,67 @@ type NavTab =
   | 'approvals'
   | 'settings';
 
-export default function App() {
+interface ClerkAuthState {
+  enabled: boolean;
+  isLoaded: boolean;
+  isSignedIn: boolean;
+  user: { id: string; email: string; fullName: string } | null;
+  signOut: () => Promise<void>;
+}
+
+interface AppProps {
+  clerkAuth?: ClerkAuthState;
+}
+
+export default function App({ clerkAuth }: AppProps = {}) {
   // In-memory session state only (never persisted to localStorage)
   const [session, setSession] = useState<SessionState | null>(null);
   const [activeRole, setActiveRole] = useState<MemberRole>('OWNER');
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
+  useEffect(() => {
+    if (!clerkAuth?.enabled || !clerkAuth.isLoaded) return;
+
+    if (!clerkAuth.isSignedIn || !clerkAuth.user) {
+      if (session?.user.auth_method === 'CLERK') {
+        clearInMemorySession();
+        setSession(null);
+      }
+      return;
+    }
+
+    if (session?.user.auth_method === 'CLERK' && session.user.id === clerkAuth.user.id) {
+      return;
+    }
+
+    let cancelled = false;
+    void authenticateSession({
+      email: clerkAuth.user.email,
+      fullName: clerkAuth.user.fullName,
+      method: 'CLERK',
+      userId: clerkAuth.user.id,
+    }).then((resolved) => {
+      if (!cancelled) setSession(resolved);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    clerkAuth?.enabled,
+    clerkAuth?.isLoaded,
+    clerkAuth?.isSignedIn,
+    clerkAuth?.user?.id,
+    clerkAuth?.user?.email,
+    clerkAuth?.user?.fullName,
+    session?.user.auth_method,
+    session?.user.id,
+  ]);
+
   // Domain state
   const [workspaces, setWorkspaces] = useState<Workspace[]>(SEED_WORKSPACES);
+  const [brands, setBrands] = useState<Brand[]>(SEED_BRANDS);
   const [members, setMembers] = useState<WorkspaceMember[]>(SEED_MEMBERS);
   const [facts, setFacts] = useState<BrandFact[]>(SEED_BRAND_FACTS);
   const [proposals, setProposals] = useState<BrandFactProposal[]>(SEED_FACT_PROPOSALS);
@@ -118,7 +174,10 @@ export default function App() {
     setActiveTab('overview');
   };
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    if (session?.user.auth_method === 'CLERK') {
+      await clerkAuth?.signOut();
+    }
     clearInMemorySession();
     setSession(null);
     setAccountMenuOpen(false);
@@ -130,12 +189,17 @@ export default function App() {
     [workspaces, session]
   );
 
+  const workspaceBrands = useMemo(
+    () => brands.filter((b) => b.workspace_id === activeWorkspace.id),
+    [brands, activeWorkspace]
+  );
+
   const activeBrand = useMemo(
     () =>
-      SEED_BRANDS.find((b) => b.id === session?.active_brand_id) ??
-      SEED_BRANDS.find((b) => b.workspace_id === activeWorkspace.id) ??
-      SEED_BRANDS[0],
-    [session, activeWorkspace]
+      brands.find((b) => b.id === session?.active_brand_id) ??
+      workspaceBrands[0] ??
+      brands[0],
+    [brands, session, workspaceBrands]
   );
 
   const brandMemoryVersions = useMemo(
@@ -168,6 +232,7 @@ export default function App() {
   const brandFacts = facts.filter((f) => f.brand_id === activeBrand.id);
   const brandCsvImports = csvImports.filter((c) => c.brand_id === activeBrand.id);
   const brandAnalyses = SEED_ANALYSES.filter((a) => a.brand_id === activeBrand.id);
+  const brandEvidence = SEED_EVIDENCE.filter((e) => e.brand_id === activeBrand.id);
   const brandRecs = recommendations.filter((r) => r.brand_id === activeBrand.id);
   const brandExps = experiments.filter((e) => e.brand_id === activeBrand.id);
   const workspaceMembers = members.filter((m) => m.workspace_id === activeWorkspace.id);
@@ -176,16 +241,26 @@ export default function App() {
     (r) => r.workspace_id === activeWorkspace.id
   );
 
-  // Mutations
-  const mintMemoryVersion = (newFact: BrandFact, note: string) => {
+  const workspaceWritable =
+    activeWorkspace.status === 'ACTIVE' && canPerformWrite(activeRole);
+
+  // Mutations (fenced by activeWorkspace.status === 'ACTIVE')
+  const mintMemoryVersion = (
+    newFact: BrandFact,
+    source: BrandMemoryVersion['source'],
+    note: string
+  ) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
     const nextNum = (latestMemoryVersion?.version_number ?? 0) + 1;
     const prevIds = latestMemoryVersion?.fact_ids ?? [];
     const nextIds = [...prevIds, newFact.id];
     const newVersion: BrandMemoryVersion = {
       id: createIdempotencyKey('bmv'),
+      workspace_id: activeWorkspace.id,
       brand_id: activeBrand.id,
       version_number: nextNum,
-      snapshot_hash: computePseudoSha256(`${activeBrand.id}_${nextNum}_${nextIds.join(',')}`),
+      source,
+      snapshot_hash: computeDeterministicHash(`${activeBrand.id}_${nextNum}_${nextIds.join(',')}`),
       fact_count: nextIds.length,
       created_at: new Date().toISOString(),
       created_by: session?.user.full_name ?? 'Maya Lin',
@@ -193,20 +268,24 @@ export default function App() {
       fact_ids: nextIds,
     };
     setMemoryVersions((prev) => [newVersion, ...prev]);
-    showToast(`Saved Brand Profile update (Revision ${nextNum})`);
+    showToast(`Saved Brand Memory v${nextNum}`);
   };
 
   const handleConfirmProposal = (proposalId: string) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
     const prop = proposals.find((p) => p.id === proposalId);
-    if (!prop) return;
+    if (!prop || prop.status !== 'PENDING') return;
     const nextVersion = (latestMemoryVersion?.version_number ?? 0) + 1;
     const newFact: BrandFact = {
       id: createIdempotencyKey('bf'),
+      workspace_id: activeWorkspace.id,
       brand_id: activeBrand.id,
       category: prop.category,
       fact_key: prop.fact_key,
       statement: prop.proposed_statement,
-      provenance: 'CONFIRMED_AI_PROPOSAL',
+      provenance: 'AI_PROPOSAL',
+      verification_status: 'CONFIRMED',
+      supersedes_fact_id: null,
       created_at: new Date().toISOString(),
       created_by: session?.user.full_name ?? 'Maya Lin',
       version_introduced: nextVersion,
@@ -215,50 +294,73 @@ export default function App() {
     setProposals((prev) =>
       prev.map((p) =>
         p.id === proposalId
-          ? { ...p, status: 'CONFIRMED', audit_note: `Saved in Revision ${nextVersion}` }
+          ? {
+              ...p,
+              status: 'CONFIRMED',
+              confirmed_fact_id: newFact.id,
+              decided_by: session?.user.full_name ?? 'Maya Lin',
+              decided_at: new Date().toISOString(),
+              audit_note: `Confirmed into Memory v${nextVersion}`,
+            }
           : p
       )
     );
-    mintMemoryVersion(newFact, `Confirmed suggested update`);
+    mintMemoryVersion(newFact, 'CONFIRMED_AI_PROPOSAL', 'Confirmed AI fact proposal');
   };
 
   const handleRejectProposal = (proposalId: string, auditNote: string) => {
     setProposals((prev) =>
       prev.map((p) =>
-        p.id === proposalId ? { ...p, status: 'REJECTED', audit_note: auditNote } : p
+        p.id === proposalId && p.status === 'PENDING'
+          ? {
+              ...p,
+              status: 'REJECTED',
+              decided_by: session?.user.full_name ?? 'Maya Lin',
+              decided_at: new Date().toISOString(),
+              audit_note: auditNote,
+            }
+          : p
       )
     );
-    showToast('Suggestion dismissed.');
+    showToast('Proposal rejected and audited.');
   };
 
   const handleAddFact = (category: FactCategory, factKey: string, statement: string) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
     const nextVersion = (latestMemoryVersion?.version_number ?? 0) + 1;
     const newFact: BrandFact = {
       id: createIdempotencyKey('bf'),
+      workspace_id: activeWorkspace.id,
       brand_id: activeBrand.id,
       category,
       fact_key: factKey,
       statement,
       provenance: 'USER_EDIT',
+      verification_status: 'CONFIRMED',
+      supersedes_fact_id: null,
       created_at: new Date().toISOString(),
       created_by: session?.user.full_name ?? 'Maya Lin',
       version_introduced: nextVersion,
     };
     setFacts((prev) => [...prev, newFact]);
-    mintMemoryVersion(newFact, `Manual fact addition: ${factKey}`);
+    mintMemoryVersion(newFact, 'USER_EDIT', `Manual fact addition: ${factKey}`);
   };
 
   const handleEditFact = (factId: string, updatedStatement: string) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
     const existing = facts.find((f) => f.id === factId);
     if (!existing) return;
     const nextVersion = (latestMemoryVersion?.version_number ?? 0) + 1;
     const revisedFact: BrandFact = {
       id: createIdempotencyKey('bf'),
+      workspace_id: activeWorkspace.id,
       brand_id: activeBrand.id,
       category: existing.category,
       fact_key: existing.fact_key,
       statement: updatedStatement,
       provenance: 'USER_EDIT',
+      verification_status: 'CONFIRMED',
+      supersedes_fact_id: existing.id,
       created_at: new Date().toISOString(),
       created_by: session?.user.full_name ?? 'Maya Lin',
       version_introduced: nextVersion,
@@ -267,44 +369,57 @@ export default function App() {
     const nextIds = prevIds.map((id) => (id === factId ? revisedFact.id : id));
     const newVersion: BrandMemoryVersion = {
       id: createIdempotencyKey('bmv'),
+      workspace_id: activeWorkspace.id,
       brand_id: activeBrand.id,
       version_number: nextVersion,
-      snapshot_hash: computePseudoSha256(`${activeBrand.id}_${nextVersion}_${nextIds.join(',')}`),
+      source: 'USER_EDIT',
+      snapshot_hash: computeDeterministicHash(`${activeBrand.id}_${nextVersion}_${nextIds.join(',')}`),
       fact_count: nextIds.length,
       created_at: new Date().toISOString(),
       created_by: session?.user.full_name ?? 'Maya Lin',
       summary_note: `Updated ${existing.fact_key}`,
       fact_ids: nextIds,
     };
-    setFacts((prev) => [...prev, revisedFact]);
+    setFacts((prev) => [
+      ...prev.map((f) =>
+        f.id === factId ? { ...f, verification_status: 'SUPERSEDED' as const } : f
+      ),
+      revisedFact,
+    ]);
     setMemoryVersions((prev) => [newVersion, ...prev]);
-    showToast(`Updated fact and saved Revision ${nextVersion}`);
+    showToast(`Updated fact and saved Memory v${nextVersion}`);
   };
 
   const handleGenerateStrategyComplete = (params: {
     isMock: boolean;
     providerLabel: string;
+    modelName: string;
     objectivePrompt: string;
     runId: string;
   }) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
     const latestStrat = brandStrategies[0];
     const nextNum = (latestStrat?.version_number ?? 0) + 1;
-    const label = `Plan Draft ${nextNum}`;
+    const label = `Plan Draft (v${nextNum})`;
     const newStrategy: StrategyVersion = {
       id: createIdempotencyKey('strat'),
+      strategy_id: latestStrat?.strategy_id ?? createIdempotencyKey('strat_group'),
+      workspace_id: activeWorkspace.id,
       brand_id: activeBrand.id,
       version_label: label,
       version_number: nextNum,
       status: 'DRAFT',
       brand_memory_version_id: latestMemoryVersion.id,
-      brand_memory_version_label: `Revision ${latestMemoryVersion.version_number}`,
+      brand_memory_version_label: `Memory v${latestMemoryVersion.version_number}`,
+      ai_run_id: params.runId,
       model_provider: params.providerLabel,
-      prompt_hash: computePseudoSha256(params.objectivePrompt),
-      canonical_payload_hash: computePseudoSha256(`${label}_${params.runId}`),
+      model_name: params.modelName,
+      prompt_hash: computeDeterministicHash(params.objectivePrompt),
+      canonical_payload_hash: computeDeterministicHash(`${label}_${params.runId}`),
       is_mock_output: params.isMock,
       objective: params.objectivePrompt,
       positioning_note:
-        'Grounded in your verified Brand Profile; requires team approval before publishing.',
+        'Grounded in your verified Brand Profile; requires approval before adoption.',
       pillars: latestStrat?.pillars ?? [
         {
           title: 'Evidence-Led Educational Series',
@@ -328,18 +443,55 @@ export default function App() {
         workspace_id: activeWorkspace.id,
         run_id: params.runId,
         provider: params.providerLabel,
+        model: params.modelName,
         mode: params.isMock ? 'MOCK' : 'BYOK',
-        estimated_tokens: params.isMock ? 0 : 4800,
-        settled_tokens: params.isMock ? 0 : 4190,
+        reserved_input_tokens: params.isMock ? 0 : 3200,
+        reserved_output_tokens: params.isMock ? 0 : 1600,
+        reserved_requests: 1,
+        actual_input_tokens: params.isMock ? 0 : 2840,
+        actual_output_tokens: params.isMock ? 0 : 1350,
+        actual_requests: 1,
+        estimated_cost_display: params.isMock ? '$0.00 (MOCK OUTPUT)' : '~$0.02 (display only)',
         status: 'SETTLED',
         created_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+        settled_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
       },
       ...prev,
     ]);
     showToast(`Created ${label}`);
   };
 
+  const handleRecordUnknownOutcome = (params: {
+    runId: string;
+    providerLabel: string;
+    modelName: string;
+  }) => {
+    setReservations((prev) => [
+      {
+        id: createIdempotencyKey('res'),
+        workspace_id: activeWorkspace.id,
+        run_id: params.runId,
+        provider: params.providerLabel,
+        model: params.modelName,
+        mode: 'BYOK',
+        reserved_input_tokens: 3200,
+        reserved_output_tokens: 1600,
+        reserved_requests: 1,
+        actual_input_tokens: null,
+        actual_output_tokens: null,
+        actual_requests: null,
+        estimated_cost_display: 'PROVIDER_OUTCOME_UNKNOWN',
+        status: 'OUTCOME_UNKNOWN',
+        created_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+        settled_at: null,
+      },
+      ...prev,
+    ]);
+    showToast('AI run failed closed (PROVIDER_OUTCOME_UNKNOWN); reservation retained.');
+  };
+
   const handleSubmitStrategyForApproval = (strategyId: string) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
     const target = strategies.find((s) => s.id === strategyId);
     if (!target) return;
     setStrategies((prev) =>
@@ -352,19 +504,21 @@ export default function App() {
       subject_type: 'STRATEGY_VERSION',
       subject_id: target.id,
       subject_title: target.version_label,
-      subject_version: 'Draft',
+      subject_version: `v${target.version_number}`,
       payload_hash: target.canonical_payload_hash,
       requested_by_user_id: session?.user.id ?? 'usr_maya',
       requested_by_name: session?.user.full_name ?? 'Maya Lin',
+      is_low_risk: true,
       status: 'PENDING',
       created_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 14 * 86400 * 1000).toISOString(),
       audit_trail: [
         {
           id: createIdempotencyKey('aud'),
           action: 'SUBMITTED',
           actor_name: session?.user.full_name ?? 'Maya Lin',
           actor_role: activeRole,
-          note: 'Submitted strategy draft for team review.',
+          note: 'Submitted DRAFT strategy version for approval.',
           timestamp: new Date().toISOString(),
         },
       ],
@@ -374,8 +528,9 @@ export default function App() {
   };
 
   const handleCloneStrategyDraft = (source: StrategyVersion) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
     const nextNum = (brandStrategies[0]?.version_number ?? source.version_number) + 1;
-    const label = `Plan Draft ${nextNum}`;
+    const label = `Plan Draft (v${nextNum})`;
     const clone: StrategyVersion = {
       ...source,
       id: createIdempotencyKey('strat'),
@@ -383,9 +538,12 @@ export default function App() {
       version_number: nextNum,
       status: 'DRAFT',
       brand_memory_version_id: latestMemoryVersion.id,
-      brand_memory_version_label: `Revision ${latestMemoryVersion.version_number}`,
-      canonical_payload_hash: computePseudoSha256(`${source.id}_clone_${nextNum}`),
+      brand_memory_version_label: `Memory v${latestMemoryVersion.version_number}`,
+      canonical_payload_hash: computeDeterministicHash(`${source.id}_clone_${nextNum}`),
       created_at: new Date().toISOString(),
+      approved_at: null,
+      rejected_at: null,
+      superseded_at: null,
       created_by_user_id: session?.user.id ?? 'usr_maya',
       created_by_name: session?.user.full_name ?? 'Maya Lin',
     };
@@ -393,7 +551,89 @@ export default function App() {
     showToast(`Created ${label} from ${source.version_label}`);
   };
 
+  const handleGenerateRecommendation = (params: {
+    analysis: AnalysisResult;
+    isMock: boolean;
+    providerLabel: string;
+    modelName: string;
+  }) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
+    const { analysis } = params;
+    const isInsufficient = analysis.confidence_label === 'INSUFFICIENT';
+    const linkedEvidence = brandEvidence.find(
+      (e) => e.analysis_result_id === analysis.id
+    );
+
+    const lockedFinding = isInsufficient
+      ? `In the eligible matured-post cohort, ${analysis.group_a.label} held ${analysis.group_a.eligible_n} posts against the ${analysis.group_a.required_n}-post minimum gate; ${analysis.exclusions.too_new} TOO_NEW, ${analysis.exclusions.age_unknown} AGE_UNKNOWN, and ${analysis.exclusions.window_unknown} WINDOW_UNKNOWN posts were excluded (INSUFFICIENT confidence).`
+      : `In the eligible matured-post cohort, median observed engagement was ${analysis.group_a.median_engagement_pct.toFixed(2)}% for ${analysis.group_a.label} and ${analysis.group_b.median_engagement_pct.toFixed(2)}% for ${analysis.group_b.label}; ${analysis.group_a.eligible_n} and ${analysis.group_b.eligible_n} posts were included (Hodges-Lehmann shift +${analysis.hodges_lehmann_shift_pct?.toFixed(2)} pp, LOW confidence).`;
+
+    const runId = createIdempotencyKey('run_rec');
+    const newRec: Recommendation = {
+      id: createIdempotencyKey('rec'),
+      workspace_id: activeWorkspace.id,
+      brand_id: activeBrand.id,
+      ai_run_id: runId,
+      strategy_version_id: brandStrategies[0]?.id ?? null,
+      title: isInsufficient
+        ? `Collect additional mature posts for ${analysis.group_a.label}`
+        : `Plan controlled test around ${analysis.group_a.label}`,
+      locked_deterministic_finding: lockedFinding,
+      template_source: 'DETERMINISTIC · NESTJS TEMPLATE',
+      evidence_links: linkedEvidence
+        ? [{ evidence_id: linkedEvidence.id, role: isInsufficient ? 'QUALIFIES' : 'SUPPORTS' }]
+        : [],
+      ai_hypothesis: isInsufficient
+        ? 'Waiting until pending posts reach 30 complete days and importing complete metadata will allow an exploratory comparison.'
+        : 'Testing this content format in planned experiment slots will clarify whether observed engagement patterns persist under balanced scheduling.',
+      ai_rationale: isInsufficient
+        ? 'Current cohort counts sit below the required threshold, so descriptive monitoring continues without format changes.'
+        : 'Historical posts reflect observational scheduling; pre-assigned experiment slots address timing and topic variation.',
+      suggested_action: isInsufficient
+        ? 'Export updated CSV metrics once pending posts mature and confirm any pending pillar tags.'
+        : 'Create a planned-slot experiment draft in Experiments with pre-declared guardrail metrics.',
+      confidence_label: analysis.confidence_label,
+      confidence_method_version: 'exploratory-location-shift-v1',
+      limitations: [
+        'Observational summary only; no causal impact claimed.',
+        analysis.follower_confounder_note,
+      ],
+      model_provider: params.providerLabel,
+      model_name: params.modelName,
+      prompt_hash: computeDeterministicHash(`${analysis.id}_${runId}`),
+      is_mock_output: params.isMock,
+      status: 'PROPOSED',
+      created_by_user_id: session?.user.id ?? 'usr_maya',
+      created_at: new Date().toISOString(),
+    };
+
+    setRecommendations((prev) => [newRec, ...prev]);
+    setReservations((prev) => [
+      {
+        id: createIdempotencyKey('res'),
+        workspace_id: activeWorkspace.id,
+        run_id: runId,
+        provider: params.providerLabel,
+        model: params.modelName,
+        mode: params.isMock ? 'MOCK' : 'BYOK',
+        reserved_input_tokens: params.isMock ? 0 : 1800,
+        reserved_output_tokens: params.isMock ? 0 : 700,
+        reserved_requests: 1,
+        actual_input_tokens: params.isMock ? 0 : 1490,
+        actual_output_tokens: params.isMock ? 0 : 580,
+        actual_requests: 1,
+        estimated_cost_display: params.isMock ? '$0.00 (MOCK OUTPUT)' : '~$0.01 (display only)',
+        status: 'SETTLED',
+        created_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+        settled_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      },
+      ...prev,
+    ]);
+    showToast('Generated recommendation proposal with locked deterministic finding.');
+  };
+
   const handleSubmitRecForApproval = (recId: string) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
     const target = recommendations.find((r) => r.id === recId);
     if (!target) return;
     setRecommendations((prev) =>
@@ -407,12 +647,14 @@ export default function App() {
         subject_type: 'RECOMMENDATION',
         subject_id: target.id,
         subject_title: target.title,
-        subject_version: 'New',
-        payload_hash: computePseudoSha256(target.id + target.locked_deterministic_finding),
+        subject_version: 'v1',
+        payload_hash: computeDeterministicHash(target.id + target.locked_deterministic_finding),
         requested_by_user_id: session?.user.id ?? 'usr_maya',
         requested_by_name: session?.user.full_name ?? 'Maya Lin',
+        is_low_risk: true,
         status: 'PENDING',
         created_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 14 * 86400 * 1000).toISOString(),
         audit_trail: [
           {
             id: createIdempotencyKey('aud'),
@@ -429,20 +671,118 @@ export default function App() {
     showToast('Recommendation submitted to Approvals Inbox.');
   };
 
+  const handleCreateExperiment = (params: {
+    title: string;
+    hypothesis: string;
+    primaryMetric: string;
+    guardrailMetrics: string[];
+    baselineRatePct: number | null;
+    mdeRelativePct: number;
+    weeklyCadence: number;
+    requiredNPerArm: number | null;
+    estimatedWeeks: number | null;
+    designStatus: Experiment['design_status'];
+    designNote: string;
+  }) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
+    const newExp: Experiment = {
+      id: createIdempotencyKey('exp'),
+      workspace_id: activeWorkspace.id,
+      brand_id: activeBrand.id,
+      recommendation_id: null,
+      title: params.title,
+      hypothesis: params.hypothesis,
+      primary_metric: params.primaryMetric,
+      guardrail_metrics: params.guardrailMetrics,
+      baseline_data_reference: brandCsvImports[0]?.id ?? 'manual-baseline',
+      baseline_rate_pct: params.baselineRatePct,
+      mde_relative_pct: params.mdeRelativePct,
+      alpha: 0.05,
+      power: 0.8,
+      weekly_cadence: params.weeklyCadence,
+      required_n_per_arm: params.requiredNPerArm,
+      estimated_weeks: params.estimatedWeeks,
+      sample_size_method_version: 'two-proportion-z-v2',
+      randomization_method_seed: `block-rand-${Math.floor(1000 + Math.random() * 9000)}`,
+      observation_window: '30 days post-publication per slot',
+      analysis_code_version: 'analytics-ts@1.0.0',
+      design_status: params.designStatus,
+      design_note: params.designNote,
+      status: 'DRAFT',
+      conclusion: null,
+      created_by_user_id: session?.user.id ?? 'usr_maya',
+      planned_slots: [1, 2, 3, 4].map((num) => ({
+        id: createIdempotencyKey('slot'),
+        slot_number: num,
+        scheduled_window: `Week ${Math.ceil(num / 2)} · Planned Slot ${num}`,
+        channel: 'Instagram',
+        format: 'Carousel',
+        assigned_variant: num % 2 === 1 ? 'Variant A (Treatment)' : 'Variant B (Control)',
+        bound_post_id: null,
+        observed_engagement_pct: null,
+        maturity_status: 'UNBOUND',
+      })),
+    };
+    setExperiments((prev) => [newExp, ...prev]);
+    showToast(`Created experiment draft ${params.title}`);
+  };
+
+  const handleSubmitExperiment = (experimentId: string) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
+    const target = experiments.find((e) => e.id === experimentId);
+    if (!target) return;
+    setExperiments((prev) =>
+      prev.map((e) => (e.id === experimentId ? { ...e, status: 'PENDING_APPROVAL' } : e))
+    );
+    setApprovals((prev) => [
+      {
+        id: createIdempotencyKey('apr'),
+        workspace_id: activeWorkspace.id,
+        brand_id: activeBrand.id,
+        subject_type: 'EXPERIMENT',
+        subject_id: target.id,
+        subject_title: target.title,
+        subject_version: 'v1',
+        payload_hash: computeDeterministicHash(`${target.id}|${target.hypothesis}|${target.primary_metric}`),
+        requested_by_user_id: session?.user.id ?? 'usr_maya',
+        requested_by_name: session?.user.full_name ?? 'Maya Lin',
+        is_low_risk: false,
+        status: 'PENDING',
+        created_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 14 * 86400 * 1000).toISOString(),
+        audit_trail: [
+          {
+            id: createIdempotencyKey('aud'),
+            action: 'SUBMITTED',
+            actor_name: session?.user.full_name ?? 'Maya Lin',
+            actor_role: activeRole,
+            note: 'Submitted experiment design and planned slots for OWNER/ADMIN approval.',
+            timestamp: new Date().toISOString(),
+          },
+        ],
+      },
+      ...prev,
+    ]);
+    showToast(`Submitted ${target.title} to Approvals Inbox`);
+  };
+
   const handleApprovalDecision = (
     approvalId: string,
     decision: 'APPROVED' | 'REJECTED' | 'CHANGES_REQUESTED',
     note: string
   ) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
     const item = approvals.find((a) => a.id === approvalId);
-    if (!item) return;
+    if (!item || item.status !== 'PENDING') return;
 
+    const decidedAt = new Date().toISOString();
     setApprovals((prev) =>
       prev.map((a) =>
         a.id === approvalId
           ? {
               ...a,
               status: decision,
+              decided_at: decidedAt,
               audit_trail: [
                 ...a.audit_trail,
                 {
@@ -451,7 +791,7 @@ export default function App() {
                   actor_name: session?.user.full_name ?? 'Maya Lin',
                   actor_role: activeRole,
                   note,
-                  timestamp: new Date().toISOString(),
+                  timestamp: decidedAt,
                 },
               ],
             }
@@ -463,16 +803,18 @@ export default function App() {
       if (decision === 'APPROVED') {
         setStrategies((prev) =>
           prev.map((s) => {
-            if (s.id === item.subject_id) return { ...s, status: 'APPROVED' };
+            if (s.id === item.subject_id) return { ...s, status: 'APPROVED', approved_at: decidedAt };
             if (s.brand_id === item.brand_id && s.status === 'APPROVED') {
-              return { ...s, status: 'SUPERSEDED' };
+              return { ...s, status: 'SUPERSEDED', superseded_at: decidedAt };
             }
             return s;
           })
         );
       } else if (decision === 'REJECTED') {
         setStrategies((prev) =>
-          prev.map((s) => (s.id === item.subject_id ? { ...s, status: 'REJECTED' } : s))
+          prev.map((s) =>
+            s.id === item.subject_id ? { ...s, status: 'REJECTED', rejected_at: decidedAt } : s
+          )
         );
       } else if (decision === 'CHANGES_REQUESTED') {
         const source = strategies.find((s) => s.id === item.subject_id);
@@ -489,9 +831,25 @@ export default function App() {
                     ? 'APPROVED'
                     : decision === 'REJECTED'
                       ? 'REJECTED'
-                      : 'DRAFT',
+                      : 'PROPOSED',
               }
             : r
+        )
+      );
+    } else if (item.subject_type === 'EXPERIMENT') {
+      setExperiments((prev) =>
+        prev.map((e) =>
+          e.id === item.subject_id
+            ? {
+                ...e,
+                status:
+                  decision === 'APPROVED'
+                    ? 'APPROVED'
+                    : decision === 'REJECTED'
+                      ? 'CANCELLED'
+                      : 'DRAFT',
+              }
+            : e
         )
       );
     }
@@ -500,10 +858,11 @@ export default function App() {
   };
 
   const handleCompleteCsvImport = (newImport: CsvImport, archiveExisting: boolean) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
     setCsvImports((prev) => {
       const updated = archiveExisting
         ? prev.map((imp) =>
-            imp.brand_id === newImport.brand_id && imp.status === 'ACTIVE'
+            imp.brand_id === newImport.brand_id && imp.status === 'CONFIRMED'
               ? { ...imp, status: 'ARCHIVED' as const }
               : imp
           )
@@ -511,7 +870,7 @@ export default function App() {
       return [newImport, ...updated];
     });
     showToast(
-      `Imported ${newImport.filename} (${newImport.mature_count} mature, ${newImport.too_new_count} TOO_NEW)`
+      `Confirmed ${newImport.filename} (${newImport.mature_count} mature, ${newImport.too_new_count} TOO_NEW)`
     );
   };
 
@@ -520,6 +879,37 @@ export default function App() {
       prev.map((imp) => (imp.id === importId ? { ...imp, status: 'ARCHIVED' } : imp))
     );
     showToast('CSV import archived; ready for corrected mapping re-import.');
+  };
+
+  const handleDecidePostTag = (
+    importId: string,
+    dedupKey: string,
+    decision: 'CONFIRMED' | 'REJECTED'
+  ) => {
+    setCsvImports((prev) =>
+      prev.map((imp) => {
+        if (imp.id !== importId) return imp;
+        const nextRows = imp.rows.map((r) =>
+          r.dedup_key === dedupKey
+            ? {
+                ...r,
+                pillar_review_status: decision,
+                classification_status:
+                  decision === 'CONFIRMED'
+                    ? ('HUMAN_CONFIRMED' as const)
+                    : ('UNCLASSIFIED' as const),
+              }
+            : r
+        );
+        return {
+          ...imp,
+          unconfirmed_tag_count: nextRows.filter((r) => r.pillar_review_status === 'PENDING')
+            .length,
+          rows: nextRows,
+        };
+      })
+    );
+    showToast(`Post pillar tag ${decision.toLowerCase()}.`);
   };
 
   const handleBindExperimentSlot = (
@@ -556,7 +946,7 @@ export default function App() {
 
   const handleSwitchWorkspace = (workspaceId: string) => {
     const targetBrand =
-      SEED_BRANDS.find((b) => b.workspace_id === workspaceId) ?? SEED_BRANDS[0];
+      brands.find((b) => b.workspace_id === workspaceId) ?? brands[0];
     setSession((prev) =>
       prev
         ? {
@@ -570,8 +960,183 @@ export default function App() {
     setActiveTab('overview');
   };
 
+  const handleCreateWorkspace = (name: string, kind: WorkspaceKind) => {
+    const wsId = createIdempotencyKey('ws');
+    const brId = createIdempotencyKey('brand');
+    const memId = createIdempotencyKey('bmv');
+    const factId = createIdempotencyKey('bf');
+
+    const newWs: Workspace = {
+      id: wsId,
+      name,
+      slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      kind,
+      ai_enabled: false,
+      status: 'ACTIVE',
+      write_generation: 1,
+      member_count: 1,
+      daily_token_limit: 50000,
+      monthly_token_limit: 500000,
+      daily_request_limit: 25,
+    };
+    const newBrand: Brand = {
+      id: brId,
+      workspace_id: wsId,
+      name: `${name} Primary`,
+      industry: 'Social Brand',
+      description: 'Initial brand profile created in workspace.',
+      timezone: 'Asia/Kolkata',
+      primary_language: 'en',
+      status: 'ACTIVE',
+      primary_channels: ['Instagram', 'LinkedIn'],
+      health_breakdown: { identity: 50, audience: 40, pillars: 40 },
+    };
+    const initialFact: BrandFact = {
+      id: factId,
+      workspace_id: wsId,
+      brand_id: brId,
+      category: 'IDENTITY',
+      fact_key: 'initial_brand_profile',
+      statement: `Initial brand profile for ${name}.`,
+      provenance: 'USER_PROFILE',
+      verification_status: 'CONFIRMED',
+      supersedes_fact_id: null,
+      created_at: new Date().toISOString(),
+      created_by: session?.user.full_name ?? 'Maya Lin',
+      version_introduced: 1,
+    };
+    const initialMemory: BrandMemoryVersion = {
+      id: memId,
+      workspace_id: wsId,
+      brand_id: brId,
+      version_number: 1,
+      source: 'USER_PROFILE',
+      snapshot_hash: computeDeterministicHash(`${brId}_v1_${factId}`),
+      fact_count: 1,
+      created_at: new Date().toISOString(),
+      created_by: session?.user.full_name ?? 'Maya Lin',
+      summary_note: 'Initial Memory v1 created by NestJS from brand profile.',
+      fact_ids: [factId],
+    };
+
+    setWorkspaces((prev) => [...prev, newWs]);
+    setBrands((prev) => [...prev, newBrand]);
+    setMembers((prev) => [
+      ...prev,
+      {
+        id: createIdempotencyKey('mem'),
+        workspace_id: wsId,
+        user_id: session?.user.id ?? 'usr_maya',
+        full_name: session?.user.full_name ?? 'Maya Lin',
+        email: session?.user.email ?? 'maya@vespera.co',
+        role: 'OWNER',
+        status: 'ACTIVE',
+        joined_at: new Date().toISOString().slice(0, 10),
+        is_active_user: true,
+      },
+    ]);
+    setFacts((prev) => [...prev, initialFact]);
+    setMemoryVersions((prev) => [initialMemory, ...prev]);
+    setSession((prev) =>
+      prev ? { ...prev, active_workspace_id: wsId, active_brand_id: brId } : null
+    );
+    showToast(`Created ${kind} workspace "${name}" with Memory v1`);
+  };
+
+  const handleCreateBrand = (params: {
+    name: string;
+    industry: string;
+    description: string;
+    timezone: string;
+  }) => {
+    if (activeWorkspace.status !== 'ACTIVE') return;
+    const brId = createIdempotencyKey('brand');
+    const factId = createIdempotencyKey('bf');
+    const newBrand: Brand = {
+      id: brId,
+      workspace_id: activeWorkspace.id,
+      name: params.name,
+      industry: params.industry,
+      description: params.description,
+      timezone: params.timezone,
+      primary_language: 'en',
+      status: 'ACTIVE',
+      primary_channels: ['Instagram', 'LinkedIn'],
+      health_breakdown: { identity: 60, audience: 45, pillars: 45 },
+    };
+    const initialFact: BrandFact = {
+      id: factId,
+      workspace_id: activeWorkspace.id,
+      brand_id: brId,
+      category: 'IDENTITY',
+      fact_key: 'initial_brand_profile',
+      statement: params.description,
+      provenance: 'USER_PROFILE',
+      verification_status: 'CONFIRMED',
+      supersedes_fact_id: null,
+      created_at: new Date().toISOString(),
+      created_by: session?.user.full_name ?? 'Maya Lin',
+      version_introduced: 1,
+    };
+    const initialMemory: BrandMemoryVersion = {
+      id: createIdempotencyKey('bmv'),
+      workspace_id: activeWorkspace.id,
+      brand_id: brId,
+      version_number: 1,
+      source: 'USER_PROFILE',
+      snapshot_hash: computeDeterministicHash(`${brId}_v1_${factId}`),
+      fact_count: 1,
+      created_at: new Date().toISOString(),
+      created_by: session?.user.full_name ?? 'Maya Lin',
+      summary_note: 'Initial Memory v1 from brand profile.',
+      fact_ids: [factId],
+    };
+
+    setBrands((prev) => [...prev, newBrand]);
+    setFacts((prev) => [...prev, initialFact]);
+    setMemoryVersions((prev) => [initialMemory, ...prev]);
+    setSession((prev) => (prev ? { ...prev, active_brand_id: brId } : null));
+    showToast(`Created brand "${params.name}" with Memory v1`);
+  };
+
+  const handleArchiveBrand = (brandId: string) => {
+    setBrands((prev) =>
+      prev.map((b) => (b.id === brandId ? { ...b, status: 'ARCHIVED' } : b))
+    );
+    showToast('Brand archived.');
+  };
+
+  const handleDeleteWorkspace = (workspaceId: string) => {
+    // §14.1 Deletion fence: ACTIVE -> DELETING -> DELETED, increment write_generation, revoke keys
+    setWorkspaces((prev) =>
+      prev.map((w) =>
+        w.id === workspaceId
+          ? {
+              ...w,
+              status: 'DELETED',
+              write_generation: w.write_generation + 1,
+              ai_enabled: false,
+            }
+          : w
+      )
+    );
+    setByokKeys((prev) =>
+      prev.map((k) =>
+        k.workspace_id === workspaceId
+          ? { ...k, status: 'REVOKED', revoked_at: new Date().toISOString().slice(0, 10) }
+          : k
+      )
+    );
+    showToast('Workspace deletion fence executed; tenant writes blocked and keys revoked.');
+  };
+
   if (!session) {
-    return <AuthGateway onAuthenticate={handleAuthenticate} />;
+    return (
+      <AuthGateway
+        clerkEnabled={Boolean(clerkAuth?.enabled)}
+        onAuthenticate={handleAuthenticate}
+      />
+    );
   }
 
   const primaryNavItems: {
@@ -591,8 +1156,28 @@ export default function App() {
     },
   ];
 
-  const writable = canPerformWrite(activeRole);
-  const kpis = SEED_KPI_BY_BRAND[activeBrand.id] ?? SEED_KPI_BY_BRAND.brand_vespera;
+  const kpis = SEED_KPI_BY_BRAND[activeBrand.id] ?? [
+    {
+      id: 'kpi_empty_reach',
+      label: 'TOTAL REACH',
+      value_display: 'Missing',
+      is_missing: true,
+      is_zero: false,
+      delta_label: 'No CSV imported',
+      delta_tone: 'amber' as const,
+      denominator_window: 'Import CSV to compute descriptive reach',
+    },
+    {
+      id: 'kpi_empty_posts',
+      label: 'MATURE POSTS',
+      value_display: '0',
+      is_missing: false,
+      is_zero: true,
+      delta_label: '20 needed per group',
+      delta_tone: 'amber' as const,
+      denominator_window: 'Age >= 30d at observed_at',
+    },
+  ];
   const approvedStrategy = brandStrategies.find((s) => s.status === 'APPROVED');
   const pendingStrategy = brandStrategies.find((s) => s.status === 'PENDING_APPROVAL');
 
@@ -601,7 +1186,6 @@ export default function App() {
       <div className="w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-10 pt-5 lg:pt-8">
         {/* Sunlit Pill Header with primary navigation directly beside ZORA */}
         <header className="relative z-30 bg-[#FFFBF5] border border-[#E4D8C8] rounded-full px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-3 sm:gap-4">
-          {/* Left: ZORA Wordmark + Inline Nav Links directly beside it */}
           <div className="flex items-center gap-4 sm:gap-5 xl:gap-6 min-w-0 flex-1">
             <button
               type="button"
@@ -636,7 +1220,6 @@ export default function App() {
             </nav>
           </div>
 
-          {/* Right: Unboxed Workspace/Sample trigger + Single Terracotta Pill CTA */}
           <div className="flex items-center gap-3 shrink-0">
             <div className="relative">
               <button
@@ -677,6 +1260,9 @@ export default function App() {
                       </p>
                     </div>
                     <RoleTag role={activeRole} />
+                    {session.user.auth_method === 'CLERK' && (
+                      <UserButton />
+                    )}
                   </div>
 
                   {activeWorkspace.kind === 'DEMO' && (
@@ -690,7 +1276,7 @@ export default function App() {
                       Switch Workspace &amp; Brand
                     </p>
                     {workspaces.map((ws) => {
-                      const b = SEED_BRANDS.find((br) => br.workspace_id === ws.id);
+                      const b = brands.find((br) => br.workspace_id === ws.id);
                       const isSelected = ws.id === activeWorkspace.id;
                       return (
                         <button
@@ -705,9 +1291,7 @@ export default function App() {
                         >
                           <div className="flex items-center justify-between font-medium">
                             <span>{b?.name ?? ws.name}</span>
-                            <span className="text-[11px] text-[#6B5F55]">
-                              {ws.kind === 'DEMO' ? 'Demo' : 'Live'}
-                            </span>
+                            <span className="text-[11px] text-[#6B5F55]">{ws.kind}</span>
                           </div>
                           <p className="text-[11px] text-[#6B5F55]">
                             {ws.member_count > 1
@@ -720,9 +1304,7 @@ export default function App() {
                   </div>
 
                   <div className="space-y-1.5 border-t border-[#E4D8C8] pt-2.5">
-                    <p className="text-[11px] font-semibold text-[#6B5F55]">
-                      Role Preview
-                    </p>
+                    <p className="text-[11px] font-semibold text-[#6B5F55]">Role Preview</p>
                     <div className="grid grid-cols-4 gap-1">
                       {(['OWNER', 'ADMIN', 'EDITOR', 'VIEWER'] as MemberRole[]).map((r) => (
                         <button
@@ -754,25 +1336,24 @@ export default function App() {
                       className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#2C2621] hover:bg-[#F6EFE6] inline-flex items-center gap-2 cursor-pointer"
                     >
                       <Settings className="w-3.5 h-3.5 text-[#A8442A]" />
-                      <span>Workspace Settings &amp; Usage</span>
+                      <span>Settings &amp; AI Usage</span>
                     </button>
                     <button
                       type="button"
-                      onClick={handleSignOut}
+                      onClick={() => void handleSignOut()}
                       className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#8C2D19] hover:bg-[#F8E4E1] inline-flex items-center gap-2 cursor-pointer"
                     >
                       <LogOut className="w-3.5 h-3.5" />
-                      <span>Sign out (clear memory session)</span>
+                      <span>Sign out</span>
                     </button>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Single Terracotta Pill CTA */}
             <button
               type="button"
-              disabled={!writable}
+              disabled={!workspaceWritable}
               onClick={() => setCsvModalOpen(true)}
               className="inline-flex items-center gap-1.5 px-4 sm:px-5 py-2 rounded-full bg-[#A8442A] text-white text-[13px] font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
@@ -790,12 +1371,13 @@ export default function App() {
           <OverviewScreen
             userName={session.user.full_name}
             brand={activeBrand}
+            isDemoWorkspace={activeWorkspace.kind === 'DEMO'}
             latestMemoryVersion={latestMemoryVersion}
             approvedStrategy={approvedStrategy}
             pendingStrategy={pendingStrategy}
             pendingProposals={pendingProposals}
             kpis={kpis}
-            evidenceItems={SEED_EVIDENCE}
+            evidenceItems={brandEvidence}
             onInspectEvidence={setInspectedEvidence}
             onNavigate={setActiveTab}
             onOpenCsvModal={() => setCsvModalOpen(true)}
@@ -820,11 +1402,12 @@ export default function App() {
           <StrategyStudioScreen
             brand={activeBrand}
             role={activeRole}
-            aiEnabled={activeWorkspace.ai_enabled}
+            aiEnabled={activeWorkspace.ai_enabled && activeWorkspace.status === 'ACTIVE'}
             strategies={brandStrategies}
             latestMemory={latestMemoryVersion}
             byokKeys={workspaceByok}
             onGenerateComplete={handleGenerateStrategyComplete}
+            onRecordUnknownOutcome={handleRecordUnknownOutcome}
             onSubmitForApproval={handleSubmitStrategyForApproval}
             onCloneNewDraft={handleCloneStrategyDraft}
           />
@@ -838,15 +1421,20 @@ export default function App() {
             csvImports={brandCsvImports}
             onOpenCsvModal={() => setCsvModalOpen(true)}
             onArchiveImport={handleArchiveImport}
+            onDecidePostTag={handleDecidePostTag}
           />
         )}
 
         {activeTab === 'recommendations' && (
           <RecommendationsScreen
             role={activeRole}
+            aiEnabled={activeWorkspace.ai_enabled && activeWorkspace.status === 'ACTIVE'}
             recommendations={brandRecs}
-            evidenceItems={SEED_EVIDENCE}
+            analyses={brandAnalyses}
+            evidenceItems={brandEvidence}
+            byokKeys={workspaceByok}
             onInspectEvidence={setInspectedEvidence}
+            onGenerateRecommendation={handleGenerateRecommendation}
             onSubmitForApproval={handleSubmitRecForApproval}
           />
         )}
@@ -856,6 +1444,8 @@ export default function App() {
             role={activeRole}
             experiments={brandExps}
             csvImports={brandCsvImports}
+            onCreateExperiment={handleCreateExperiment}
+            onSubmitExperiment={handleSubmitExperiment}
             onBindSlot={handleBindExperimentSlot}
           />
         )}
@@ -873,8 +1463,10 @@ export default function App() {
         {activeTab === 'settings' && (
           <SettingsScreen
             workspace={activeWorkspace}
+            activeBrand={activeBrand}
             activeRole={activeRole}
             members={workspaceMembers}
+            brands={workspaceBrands}
             byokKeys={workspaceByok}
             reservations={workspaceReservations}
             onSwitchRole={setActiveRole}
@@ -885,6 +1477,10 @@ export default function App() {
                 )
               )
             }
+            onCreateWorkspace={handleCreateWorkspace}
+            onCreateBrand={handleCreateBrand}
+            onArchiveBrand={handleArchiveBrand}
+            onDeleteWorkspace={handleDeleteWorkspace}
             onInviteMember={(fullName, email, role) => {
               const newMem: WorkspaceMember = {
                 id: createIdempotencyKey('mem'),
@@ -893,6 +1489,7 @@ export default function App() {
                 full_name: fullName,
                 email,
                 role,
+                status: 'ACTIVE',
                 joined_at: new Date().toISOString().slice(0, 10),
               };
               setMembers((prev) => [...prev, newMem]);
@@ -912,15 +1509,39 @@ export default function App() {
                 provider,
                 label,
                 last_four: rawKey.slice(-4),
+                encryption_key_version: 'kms-v1',
                 status: 'ACTIVE',
                 created_at: new Date().toISOString().slice(0, 10),
               };
               setByokKeys((prev) => [newKey, ...prev]);
               showToast(`Encrypted ${provider} key (••••${newKey.last_four})`);
             }}
+            onRotateByokKey={(keyId, newRawKey) => {
+              setByokKeys((prev) =>
+                prev.map((k) =>
+                  k.id === keyId
+                    ? {
+                        ...k,
+                        last_four: newRawKey.slice(-4),
+                        encryption_key_version: 'kms-v2',
+                        status: 'ACTIVE',
+                      }
+                    : k
+                )
+              );
+              showToast(`Rotated BYOK key (••••${newRawKey.slice(-4)})`);
+            }}
             onRevokeByokKey={(keyId) => {
               setByokKeys((prev) =>
-                prev.map((k) => (k.id === keyId ? { ...k, status: 'REVOKED' } : k))
+                prev.map((k) =>
+                  k.id === keyId
+                    ? {
+                        ...k,
+                        status: 'REVOKED',
+                        revoked_at: new Date().toISOString().slice(0, 10),
+                      }
+                    : k
+                )
               );
               showToast('BYOK credential revoked.');
             }}
@@ -931,14 +1552,16 @@ export default function App() {
       {/* Modals & Drawers */}
       <EvidenceDrawer
         evidence={inspectedEvidence}
+        isDemoWorkspace={activeWorkspace.kind === 'DEMO'}
         onClose={() => setInspectedEvidence(null)}
       />
 
       <CsvImportModal
         isOpen={csvModalOpen}
+        workspaceId={activeWorkspace.id}
         brandId={activeBrand.id}
         userName={session.user.full_name}
-        hasActiveImport={brandCsvImports.some((c) => c.status === 'ACTIVE')}
+        hasActiveImport={brandCsvImports.some((c) => c.status === 'CONFIRMED')}
         onClose={() => setCsvModalOpen(false)}
         onCompleteImport={handleCompleteCsvImport}
       />

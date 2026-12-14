@@ -1,0 +1,22 @@
+{
+  "name": "@zora/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file=.env.neon.local --import tsx src/main.ts",
+    "build": "pnpm --filter @zora/db build && pnpm --filter @zora/contracts build && tsc -p tsconfig.json",
+    "test:spike1": "node --import tsx --test tests/clerk-jwt-spike.test.ts",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@zora/contracts": "workspace:*",
+    "@zora/db": "workspace:*",
+    "@clerk/backend": "^3.39.0",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  }
+}
