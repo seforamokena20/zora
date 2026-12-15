@@ -16,6 +16,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import { database, WorkspaceAccessDeniedError } from '@zora/db';
 import {
@@ -26,6 +27,12 @@ import {
 } from '@zora/contracts';
 import { AuthorizationService } from './auth/authorization.service.js';
 import { ClerkAuthGuard, type ClerkRequest } from './auth/clerk-auth.guard.js';
+import { CsvImportController } from './analytics/csv-import.controller.js';
+import { AnalyticsController } from './analytics/analytics.controller.js';
+import { AnalysisResultsController } from './analytics/analysis-results.controller.js';
+import { ExperimentsController } from './experiments/experiments.controller.js';
+import { ContentPillarsController } from './analytics/content-pillars.controller.js';
+import { ApprovalsController } from './approvals/approvals.controller.js';
 
 function requestActor(request: ClerkRequest): { userId: string; sessionId?: string } {
   if (!request.clerk) throw new NotFoundException();
@@ -291,12 +298,13 @@ class HealthController {
 }
 
 @Module({
-  controllers: [HealthController, MeController, WorkspaceController],
+  controllers: [HealthController, MeController, WorkspaceController, CsvImportController, AnalyticsController, AnalysisResultsController, ExperimentsController, ContentPillarsController, ApprovalsController],
   providers: [ClerkAuthGuard, AuthorizationService],
 })
 class ApiModule {}
 
-const app = await NestFactory.create(ApiModule);
+const app = await NestFactory.create<NestExpressApplication>(ApiModule, { bodyParser: false });
+app.useBodyParser('json', { limit: '6mb' });
 app.enableShutdownHooks();
 await database.$connect();
 await app.listen(

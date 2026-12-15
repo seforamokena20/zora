@@ -52,7 +52,7 @@ export const brandListResponseSchema = z.array(brandResponseSchema);
 
 export const createExperimentRequestSchema = z.object({
   name: z.string().trim().min(1).max(160),
-  primaryMetric: z.string().trim().min(1).max(80),
+  primaryMetric: z.literal('ENGAGEMENT_RATE'),
   baselineRateFraction: z.number().min(0).max(1).nullable(),
   mdeRelativePct: z.number().positive().max(500),
   weeklySlots: z.number().int().positive().max(100),
@@ -78,8 +78,87 @@ export const experimentResponseSchema = z.object({
   designStatus: z.string(),
   primaryMetric: z.string(),
   planner: z.unknown(),
+  randomization: z.object({ method: z.string(), seed: z.number().int() }).strict(),
   variants: z.array(z.unknown()),
-  slots: z.array(z.unknown()),
+  plannedSlots: z.number().int().nonnegative(),
+}).strict();
+
+export const csvColumnMappingSchema = z.object({
+  platform: z.string().trim().min(1),
+  publishedAt: z.string().trim().min(1).optional(),
+  windowDays: z.string().trim().min(1).optional(),
+  format: z.string().trim().min(1).optional(),
+  externalPostId: z.string().trim().min(1).optional(),
+  postUrl: z.string().trim().min(1).optional(),
+  caption: z.string().trim().min(1).optional(),
+  likes: z.string().trim().min(1).optional(),
+  comments: z.string().trim().min(1).optional(),
+  shares: z.string().trim().min(1).optional(),
+  saves: z.string().trim().min(1).optional(),
+  reach: z.string().trim().min(1).optional(),
+  impressions: z.string().trim().min(1).optional(),
+}).strict().refine((mapping) => Boolean(mapping.reach || mapping.impressions), {
+  message: 'Map at least one explicit denominator column: reach or impressions.',
+});
+
+export const csvPreviewRequestSchema = z.object({
+  csv: z.string().min(1),
+  observedAt: z.iso.datetime(),
+  snapshotKind: z.enum(['CUMULATIVE', 'PER_POST']),
+  engagementDenominator: z.enum(['REACH', 'IMPRESSIONS']),
+  mapping: csvColumnMappingSchema,
+}).strict().superRefine((value, ctx) => {
+  if (!value.mapping[value.engagementDenominator === 'REACH' ? 'reach' : 'impressions']) {
+    ctx.addIssue({ code: 'custom', path: ['mapping'], message: 'Map the selected engagement denominator column.' });
+  }
+});
+
+export const csvConfirmRequestSchema = z.object({
+  csv: z.string().min(1),
+  previewToken: z.string().min(20).max(4096),
+}).strict();
+
+export const exploratoryAnalysisRequestSchema = z.object({
+  observedAt: z.iso.datetime(),
+  platform: z.string().trim().min(1).max(80),
+  snapshotKind: z.enum(['CUMULATIVE', 'PER_POST']),
+  metricKind: z.enum(['REACH', 'IMPRESSIONS', 'SAVES', 'INTERACTIONS', 'ENGAGEMENT_RATE']),
+  denominatorKind: z.enum(['REACH', 'IMPRESSIONS']),
+  windowDays: z.number().int().positive().max(365),
+  groupAPillar: z.string().trim().min(1).max(120),
+  groupBPillar: z.string().trim().min(1).max(120),
+  seed: z.number().int().min(0).max(2_147_483_647),
+}).strict().refine((value) => value.groupAPillar !== value.groupBPillar, {
+  message: 'Choose two different confirmed content pillars.',
+});
+
+export const experimentOutcomeRequestSchema = z.object({
+  observedAt: z.iso.datetime(),
+  snapshotKind: z.enum(['CUMULATIVE', 'PER_POST']),
+  denominatorKind: z.enum(['REACH', 'IMPRESSIONS']),
+  windowDays: z.number().int().positive().max(365),
+}).strict();
+
+export const contentPillarRequestSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  description: z.string().trim().max(1000).nullable().optional(),
+}).strict();
+
+export const postPillarTagRequestSchema = z.object({
+  pillarId: z.uuid(),
+  source: z.enum(['USER', 'AI_SUGGESTED']),
+}).strict();
+
+export const approvalDecisionRequestSchema = z.object({
+  decisionNote: z.string().trim().max(1000).optional(),
+}).strict();
+
+export const recommendationGenerateRequestSchema = z.object({
+  analysisResultId: z.uuid(),
+}).strict();
+
+export const bindExperimentPostRequestSchema = z.object({
+  postId: z.uuid(),
 }).strict();
 
 export const apiResultSchema = z.discriminatedUnion('result', [
@@ -99,6 +178,15 @@ export const contractSchemas = {
   BrandListResponse: brandListResponseSchema,
   CreateExperimentRequest: createExperimentRequestSchema,
   ExperimentResponse: experimentResponseSchema,
+  CsvPreviewRequest: csvPreviewRequestSchema,
+  CsvConfirmRequest: csvConfirmRequestSchema,
+  ExploratoryAnalysisRequest: exploratoryAnalysisRequestSchema,
+  ExperimentOutcomeRequest: experimentOutcomeRequestSchema,
+  ContentPillarRequest: contentPillarRequestSchema,
+  PostPillarTagRequest: postPillarTagRequestSchema,
+  ApprovalDecisionRequest: approvalDecisionRequestSchema,
+  RecommendationGenerateRequest: recommendationGenerateRequestSchema,
+  BindExperimentPostRequest: bindExperimentPostRequestSchema,
   ApiResult: apiResultSchema,
 } as const;
 
@@ -108,6 +196,16 @@ export const jsonSchemas = Object.fromEntries(
     z.toJSONSchema(schema, { target: 'draft-2020-12' }),
   ]),
 );
+
+const workspaceBrandPathParameters = [
+  { name: 'workspaceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+  { name: 'brandId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+];
+const tenantSuccess = { '200': { description: 'Tenant-scoped result.' } };
+const requestSchema = (schemaName: string) => ({
+  required: true,
+  content: { 'application/json': { schema: { $ref: `#/components/schemas/${schemaName}` } } },
+});
 
 export const openApiDocument = {
   openapi: '3.1.0',
@@ -242,6 +340,94 @@ export const openApiDocument = {
         ],
         responses: { '200': { description: 'Brand archived.' } },
       },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/analytics/imports/preview': {
+      parameters: workspaceBrandPathParameters,
+      post: { operationId: 'previewCsvImport', security: [{ bearerAuth: [] }], requestBody: requestSchema('CsvPreviewRequest'), responses: { ...tenantSuccess, '413': { description: 'CSV exceeds the 5 MB limit.' } } },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/analytics/imports': {
+      parameters: workspaceBrandPathParameters,
+      post: { operationId: 'confirmCsvImport', security: [{ bearerAuth: [] }], requestBody: requestSchema('CsvConfirmRequest'), responses: { ...tenantSuccess, '409': { description: 'Preview token does not match this CSV or import is already processing.' } } },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/analytics/imports/{importId}': {
+      parameters: [...workspaceBrandPathParameters, { name: 'importId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      get: { operationId: 'getCsvImport', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/analytics/imports/{importId}/archive': {
+      parameters: [...workspaceBrandPathParameters, { name: 'importId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'archiveCsvImport', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/analytics/summary': {
+      parameters: workspaceBrandPathParameters,
+      get: { operationId: 'getAnalyticsSummary', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/analysis-results': {
+      parameters: workspaceBrandPathParameters,
+      get: { operationId: 'listAnalysisResults', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+      post: { operationId: 'computeExploratoryAnalysis', security: [{ bearerAuth: [] }], requestBody: requestSchema('ExploratoryAnalysisRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/analysis-results/{analysisResultId}': {
+      parameters: [...workspaceBrandPathParameters, { name: 'analysisResultId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      get: { operationId: 'getAnalysisResult', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/recommendations/generate': {
+      parameters: workspaceBrandPathParameters,
+      post: { operationId: 'generateRecommendation', security: [{ bearerAuth: [] }], requestBody: requestSchema('RecommendationGenerateRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/recommendations': {
+      parameters: workspaceBrandPathParameters,
+      get: { operationId: 'listRecommendations', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/content-pillars': {
+      parameters: workspaceBrandPathParameters,
+      get: { operationId: 'listContentPillars', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+      post: { operationId: 'createContentPillar', security: [{ bearerAuth: [] }], requestBody: requestSchema('ContentPillarRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/posts/{postId}/pillar-tags': {
+      parameters: [...workspaceBrandPathParameters, { name: 'postId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      get: { operationId: 'listPostPillarTags', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+      post: { operationId: 'addPostPillarTag', security: [{ bearerAuth: [] }], requestBody: requestSchema('PostPillarTagRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/posts/{postId}/pillar-tags/{pillarId}/confirm': {
+      parameters: [
+        ...workspaceBrandPathParameters,
+        { name: 'postId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        { name: 'pillarId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+      ],
+      post: { operationId: 'confirmPostPillarTag', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/posts/{postId}/pillar-tags/{pillarId}/reject': {
+      parameters: [
+        ...workspaceBrandPathParameters,
+        { name: 'postId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        { name: 'pillarId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+      ],
+      post: { operationId: 'rejectPostPillarTag', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/experiments': {
+      parameters: workspaceBrandPathParameters,
+      get: { operationId: 'listExperiments', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+      post: { operationId: 'createExperiment', security: [{ bearerAuth: [] }], requestBody: requestSchema('CreateExperimentRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/experiments/{experimentId}/submit': {
+      parameters: [...workspaceBrandPathParameters, { name: 'experimentId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'submitExperiment', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/experiments/{experimentId}/slots/{slotId}/bind': {
+      parameters: [
+        ...workspaceBrandPathParameters,
+        { name: 'experimentId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        { name: 'slotId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+      ],
+      post: { operationId: 'bindExperimentPost', security: [{ bearerAuth: [] }], requestBody: requestSchema('BindExperimentPostRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/experiments/{experimentId}/evaluate': {
+      parameters: [...workspaceBrandPathParameters, { name: 'experimentId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'evaluateExperiment', security: [{ bearerAuth: [] }], requestBody: requestSchema('ExperimentOutcomeRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/approvals/{approvalId}/approve': {
+      parameters: [...workspaceBrandPathParameters, { name: 'approvalId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'approveExperiment', security: [{ bearerAuth: [] }], requestBody: requestSchema('ApprovalDecisionRequest'), responses: tenantSuccess },
     },
   },
   components: {

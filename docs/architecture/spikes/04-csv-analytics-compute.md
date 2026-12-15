@@ -1,8 +1,8 @@
 # Spike 4 — 50,000-Row CSV + Analytics Compute
 
-**Status:** PARTIAL — local parsing/statistics and deterministic compute checks passed; database and deployed-worker gates remain open
+**Status:** PARTIAL — Phase 2 CSV import and analytics routes plus a bounded analysis worker are implemented; Neon batch/write and deployed-load measurements remain open
 **Decision:** Do not accept the CSV/analytics execution architecture until batched Neon writes, worker isolation under service load, and deployed memory/lag limits are measured.
-**Last checked:** 2026-12-14
+**Last checked:** 2026-12-15
 
 ## Local experiment
 
@@ -21,16 +21,15 @@ Ran `tsx scripts/spikes/spike4-analytics.ts` on 2026-12-14 using Node v22.23.2, 
 | Simulated concurrency limits | PASS (harness only) | Six jobs yielded max 2 active request slots and max 1 heavy slot. This is not an API load test. |
 | Memory / CPU sample | PARTIAL | Final process RSS 89,849,856 bytes (~85.7 MiB), heap used 18.5 MB. CPU time and peak RSS are not measured by this run. |
 | Batched parameterized inserts | NOT RUN | Requires an actual PostgreSQL/Neon database; no local server or database URL is available. |
-| Confirm pipeline, import CAS, and 500–1,000 row batches | NOT RUN | Import endpoint and persistence layer do not exist yet; must be measured after database spike/access. |
-| 5 MB boundary | PARTIAL | Fixture was below limit at 4.44 MB; exact 5 MiB and >5 MiB rejection cases remain to be measured in the production preview handler. |
+| Confirm pipeline, import CAS, and 500–1,000 row batches | IMPLEMENTED, NOT MEASURED | `POST .../analytics/imports` persists `PROCESSING`, claims/reclaims with `lease_generation`, and writes parameterized `createMany` batches of 500; database duration/concurrency still need measurements. |
+| 5 MB boundary | PARTIAL | The production preview handler checks the exact UTF-8 byte length against 5 MiB and the parser enforces 50,000 rows; exact-boundary HTTP requests have not been exercised. |
 
 ## Limitations
 
-- This measures a synthetic streaming parser, not the production CSV preview/confirm implementation.
-- The spike parser is line-oriented and does not support multiline quoted CSV fields. Use a maintained streaming CSV parser in Phase 2 and repeat this benchmark against it.
-- The worker test executes only deterministic Monte Carlo on one comparison. Pairwise grid, cancellation, overall API concurrency, CPU quota behavior, and persistence are not covered.
+- The benchmark values below come from a synthetic parser harness. The production strict parser supports escaped quotes, quoted commas, and multiline quoted fields; it has not yet been benchmarked against this fixture.
+- Phase 2 now runs `exploratory-location-shift-v1` inside a worker with a 20-second compute budget. The API worker, full cohort handling, cancellation, overall API concurrency, CPU quota behavior, and persistence have not been measured under load.
 - No GCP/Cloud Run resource measurements were available.
 
 ## Next experiment
 
-With an approved zero-budget-compatible Neon test database, benchmark row-by-row versus parameterized batches of 500, 1,000 rows, transaction duration, and import confirmation under concurrency. Then run the same analytics workload inside the planned worker-thread route with concurrency 2 and heavy-route semaphore 1, recording peak RSS and event-loop lag under sustained/repeated load. Spike 4 remains a hard release gate.
+With an approved zero-budget-compatible Neon test database, benchmark the implemented confirmation route's 500-row parameterized batches, transaction duration, and import confirmation under concurrency. Then run the analytics route with concurrency 2 and heavy-route semaphore 1, recording peak RSS and event-loop lag under sustained/repeated load. Spike 4 remains a hard release gate.

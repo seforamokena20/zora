@@ -117,7 +117,7 @@ export function parseCsvMetricNumber(raw: string | null | undefined): ParsedCsvN
 
 export function resolveCsvColumnMapping(
   headers: string[],
-  mapping: Record<string, string>,
+  mapping: Record<string, string | undefined>,
 ): Record<string, number> {
   const folded = headers.map((header) => header.trim().toLocaleLowerCase('en-US'));
   const result: Record<string, number> = {};

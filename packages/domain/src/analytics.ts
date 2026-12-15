@@ -57,6 +57,7 @@ export interface AnalyticsSnapshotInput {
   publishedAt: string | null;
   observedAt: string;
   windowKey: string | null;
+  denominatorKind?: 'REACH' | 'IMPRESSIONS' | null;
   metricKind: MetricSnapshotKind;
   reach: number | null;
   impressions: number | null;
@@ -71,6 +72,7 @@ export interface MetricGroupSummary {
   pillarConfirmed: boolean;
   observedAt: string;
   windowKey: string | null;
+  denominatorKind: 'REACH' | 'IMPRESSIONS' | null;
   metricKind: MetricSnapshotKind;
   postCount: number;
   matureCount: number;
@@ -104,6 +106,7 @@ export function computeGroupedDescriptiveAnalytics(
       snapshot.pillarConfirmed,
       snapshot.observedAt,
       snapshot.windowKey,
+      snapshot.denominatorKind ?? null,
       snapshot.metricKind,
     ]);
     const group = groups.get(key) ?? [];
@@ -120,10 +123,15 @@ export function computeGroupedDescriptiveAnalytics(
       WINDOW_UNKNOWN: 0,
     };
     for (const post of group) {
+      const denominator = post.denominatorKind === 'REACH'
+        ? post.reach
+        : post.denominatorKind === 'IMPRESSIONS'
+          ? post.impressions
+          : post.reach ?? post.impressions;
       const maturity = evaluatePostMaturity({
         publishedAt: post.publishedAt,
         observedAt: post.observedAt,
-        hasRequiredDenominator: post.reach !== null || post.impressions !== null,
+        hasRequiredDenominator: denominator !== null && Number.isFinite(denominator) && denominator > 0,
         isWindowKnown: post.windowKey !== null,
       });
       eligibilityCounts[maturity.eligibility] += 1;
@@ -139,6 +147,7 @@ export function computeGroupedDescriptiveAnalytics(
       pillarConfirmed: first.pillarConfirmed,
       observedAt: first.observedAt,
       windowKey: first.windowKey,
+      denominatorKind: first.denominatorKind ?? null,
       metricKind: first.metricKind,
       postCount: new Set(group.map((item) => item.postId)).size,
       matureCount: eligibilityCounts.MATURE,
@@ -154,6 +163,6 @@ export function computeGroupedDescriptiveAnalytics(
         missingInteractions: interactions.filter((value) => value === null).length,
       },
     };
-  }).sort((a, b) => JSON.stringify([a.platform, a.format, a.pillarKey, a.observedAt, a.windowKey])
-    .localeCompare(JSON.stringify([b.platform, b.format, b.pillarKey, b.observedAt, b.windowKey])));
+  }).sort((a, b) => JSON.stringify([a.platform, a.format, a.pillarKey, a.observedAt, a.windowKey, a.denominatorKind])
+    .localeCompare(JSON.stringify([b.platform, b.format, b.pillarKey, b.observedAt, b.windowKey, b.denominatorKind])));
 }

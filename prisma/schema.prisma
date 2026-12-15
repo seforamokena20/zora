@@ -185,6 +185,7 @@ enum PillarTagStatus {
 }
 
 enum AnalysisComputationStatus {
+  RUNNING
   COMPLETED
   INSUFFICIENT
   NOT_COMPUTED
@@ -690,6 +691,7 @@ model PublishedPost {
   brandId        String   @map("brand_id") @db.Uuid
   platform       String
   externalPostId String?  @map("external_post_id")
+  dedupKey       String   @map("dedup_key")
   postUrl        String?  @map("post_url")
   caption        String?
   format         String?
@@ -701,8 +703,10 @@ model PublishedPost {
   tags           PostPillarTag[]
   importedRows   CsvImportRow[]
   experimentAssignments ExperimentAssignment[]
+  boundExperimentSlots ExperimentPlannedSlot[] @relation("ExperimentSlotBoundPost")
 
   @@unique([workspaceId, brandId, id])
+  @@unique([workspaceId, brandId, dedupKey])
   @@map("published_posts")
 }
 
@@ -732,6 +736,7 @@ model CsvImport {
   observedAt      DateTime       @map("observed_at") @db.Timestamptz(6)
   mappingVersion  String         @map("mapping_version")
   fileSha256      String         @map("file_sha256")
+  previewTokenId  String         @map("preview_token_id")
   rowCount        Int            @map("row_count")
   leaseGeneration BigInt         @default(0) @map("lease_generation")
   leaseExpiresAt  DateTime?      @map("lease_expires_at") @db.Timestamptz(6)
@@ -744,6 +749,7 @@ model CsvImport {
   snapshots       MetricSnapshot[]
 
   @@unique([workspaceId, brandId, id])
+  @@unique([workspaceId, brandId, previewTokenId])
   @@map("csv_imports")
 }
 
@@ -774,6 +780,7 @@ model MetricSnapshot {
   importId        String       @map("import_id") @db.Uuid
   observedAt      DateTime     @map("observed_at") @db.Timestamptz(6)
   windowDays      Int?         @map("window_days")
+  snapshotKind    String       @map("snapshot_kind")
   metricKind      String       @map("metric_kind")
   metricValue     Decimal?     @map("metric_value") @db.Decimal(24, 6)
   numerator       Decimal?     @db.Decimal(24, 6)
@@ -873,6 +880,7 @@ model Experiment {
   primaryMetric      String                @map("primary_metric")
   guardrailsJson     Json                  @map("guardrails_json") @db.JsonB
   plannerJson        Json                  @map("planner_json") @db.JsonB
+  outcomeJson        Json?                 @map("outcome_json") @db.JsonB
   randomizationMethod String               @map("randomization_method")
   randomizationSeed  BigInt                @map("randomization_seed")
   plannedStartAt     DateTime?             @map("planned_start_at") @db.Timestamptz(6)
@@ -917,6 +925,7 @@ model ExperimentPlannedSlot {
   boundPostId    String?          @map("bound_post_id") @db.Uuid
   experiment     Experiment       @relation(fields: [workspaceId, brandId, experimentId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction, map: "experiment_planned_slots_experiment_fkey")
   variant        ExperimentVariant @relation(fields: [workspaceId, brandId, experimentId, variantId], references: [workspaceId, brandId, experimentId, id], onDelete: Restrict, onUpdate: NoAction, map: "experiment_planned_slots_variant_fkey")
+  boundPost      PublishedPost?    @relation("ExperimentSlotBoundPost", fields: [workspaceId, brandId, boundPostId], references: [workspaceId, brandId, id], onDelete: Restrict, onUpdate: NoAction, map: "experiment_planned_slots_post_fkey")
   assignment     ExperimentAssignment?
 
   @@unique([workspaceId, brandId, id])

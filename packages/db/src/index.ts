@@ -36,6 +36,8 @@ export type ActorTransaction = {
   user: User;
 };
 
+export type DatabaseTransaction = Prisma.TransactionClient;
+
 async function establishActorContext(
   tx: Prisma.TransactionClient,
   clerkSubject: string,

@@ -3,11 +3,30 @@
 
 CREATE TYPE csv_import_status AS ENUM ('PREVIEWED','PROCESSING','CONFIRMED','FAILED','ARCHIVED');
 CREATE TYPE pillar_tag_status AS ENUM ('PENDING','CONFIRMED','REJECTED');
-CREATE TYPE analysis_computation_status AS ENUM ('COMPLETED','INSUFFICIENT','NOT_COMPUTED');
+CREATE TYPE analysis_computation_status AS ENUM ('RUNNING','COMPLETED','INSUFFICIENT','NOT_COMPUTED');
 CREATE TYPE recommendation_status AS ENUM ('DRAFT','PENDING_APPROVAL','APPROVED','REJECTED','SUPERSEDED');
 CREATE TYPE experiment_status AS ENUM ('DRAFT','PENDING_APPROVAL','APPROVED','RUNNING','COMPLETED','INCONCLUSIVE','CANCELLED');
 CREATE TYPE experiment_design_status AS ENUM ('ESTIMABLE','DESIGN_NOT_ESTIMABLE','INCONCLUSIVE');
 CREATE TYPE planned_slot_status AS ENUM ('PLANNED','BOUND','SKIPPED');
+
+-- RLS on workspace_members intentionally exposes each member's own row only.
+-- This safe helper reveals the active-member count only to an active workspace member,
+-- for enforcing the solo versus multi-member approval rule.
+CREATE FUNCTION zora_workspace_active_member_count(target_workspace_id uuid) RETURNS bigint
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT count(*)::bigint
+  FROM workspace_members m
+  WHERE m.workspace_id = target_workspace_id
+    AND m.status = 'ACTIVE'
+    AND EXISTS (
+      SELECT 1 FROM workspace_members self
+      WHERE self.workspace_id = target_workspace_id
+        AND self.user_id = zora_context_actor_id()
+        AND self.status = 'ACTIVE'
+    )
+$$;
+REVOKE ALL ON FUNCTION zora_workspace_active_member_count(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION zora_workspace_active_member_count(uuid) TO zora_app;
 
 CREATE TABLE content_pillars (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -30,6 +49,7 @@ CREATE TABLE published_posts (
   brand_id uuid NOT NULL,
   platform text NOT NULL,
   external_post_id text,
+  dedup_key text NOT NULL,
   post_url text,
   caption text,
   format text,
@@ -37,7 +57,8 @@ CREATE TABLE published_posts (
   created_at timestamptz(6) NOT NULL DEFAULT now(),
   CONSTRAINT published_posts_workspace_brand_fkey FOREIGN KEY (workspace_id, brand_id)
     REFERENCES brands(workspace_id, id) ON DELETE RESTRICT,
-  CONSTRAINT published_posts_workspace_brand_id_key UNIQUE (workspace_id, brand_id, id)
+  CONSTRAINT published_posts_workspace_brand_id_key UNIQUE (workspace_id, brand_id, id),
+  CONSTRAINT published_posts_dedup_key UNIQUE (workspace_id, brand_id, dedup_key)
 );
 CREATE UNIQUE INDEX published_posts_external_id_unique
   ON published_posts(workspace_id, brand_id, platform, external_post_id)
@@ -69,6 +90,7 @@ CREATE TABLE csv_imports (
   observed_at timestamptz(6) NOT NULL,
   mapping_version text NOT NULL,
   file_sha256 text NOT NULL,
+  preview_token_id text NOT NULL,
   row_count integer NOT NULL CHECK (row_count >= 0 AND row_count <= 50000),
   lease_generation bigint NOT NULL DEFAULT 0,
   lease_expires_at timestamptz(6),
@@ -77,7 +99,8 @@ CREATE TABLE csv_imports (
   confirmed_at timestamptz(6),
   CONSTRAINT csv_imports_workspace_brand_fkey FOREIGN KEY (workspace_id, brand_id)
     REFERENCES brands(workspace_id, id) ON DELETE RESTRICT,
-  CONSTRAINT csv_imports_workspace_brand_id_key UNIQUE (workspace_id, brand_id, id)
+  CONSTRAINT csv_imports_workspace_brand_id_key UNIQUE (workspace_id, brand_id, id),
+  CONSTRAINT csv_imports_preview_token_key UNIQUE (workspace_id, brand_id, preview_token_id)
 );
 
 CREATE TABLE csv_import_rows (
@@ -107,6 +130,7 @@ CREATE TABLE metric_snapshots (
   import_id uuid NOT NULL,
   observed_at timestamptz(6) NOT NULL,
   window_days integer CHECK (window_days IS NULL OR window_days > 0),
+  snapshot_kind text NOT NULL CHECK (snapshot_kind IN ('CUMULATIVE','PER_POST')),
   metric_kind text NOT NULL,
   metric_value numeric(24,6),
   numerator numeric(24,6),
@@ -140,6 +164,24 @@ CREATE TABLE analysis_results (
     REFERENCES brands(workspace_id, id) ON DELETE RESTRICT,
   CONSTRAINT analysis_results_workspace_brand_id_key UNIQUE (workspace_id, brand_id, id)
 );
+
+CREATE FUNCTION zora_guard_analysis_result_update() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.computation_status <> 'RUNNING' THEN
+    RAISE EXCEPTION 'finalized analysis results are immutable';
+  END IF;
+  IF NEW.id IS DISTINCT FROM OLD.id OR NEW.workspace_id IS DISTINCT FROM OLD.workspace_id
+     OR NEW.brand_id IS DISTINCT FROM OLD.brand_id OR NEW.analysis_kind IS DISTINCT FROM OLD.analysis_kind
+     OR NEW.method_version IS DISTINCT FROM OLD.method_version OR NEW.input_hash IS DISTINCT FROM OLD.input_hash
+     OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    RAISE EXCEPTION 'analysis result identity fields are immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER analysis_results_update_guard BEFORE UPDATE ON analysis_results
+  FOR EACH ROW EXECUTE FUNCTION zora_guard_analysis_result_update();
 
 CREATE TABLE evidence_items (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -199,6 +241,7 @@ CREATE TABLE experiments (
   primary_metric text NOT NULL,
   guardrails_json jsonb NOT NULL,
   planner_json jsonb NOT NULL,
+  outcome_json jsonb,
   randomization_method text NOT NULL,
   randomization_seed bigint NOT NULL,
   planned_start_at timestamptz(6),
@@ -272,7 +315,7 @@ CREATE TABLE experiment_assignments (
 DO $$
 DECLARE
   table_name text;
-  append_only text[] := ARRAY['metric_snapshots','analysis_results','evidence_items','recommendation_evidence'];
+  append_only text[] := ARRAY['metric_snapshots','evidence_items','recommendation_evidence'];
 BEGIN
   FOREACH table_name IN ARRAY ARRAY[
     'content_pillars','published_posts','post_pillar_tags','csv_imports','csv_import_rows',
