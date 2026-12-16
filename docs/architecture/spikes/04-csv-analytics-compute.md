@@ -4,6 +4,10 @@
 **Decision:** Do not accept the CSV/analytics execution architecture until batched Neon writes, worker isolation under service load, and deployed memory/lag limits are measured.
 **Last checked:** 2026-12-15
 
+## Refresh run (2026-12-15)
+
+Re-ran the synthetic harness with `node --import tsx scripts/spikes/spike4-analytics.ts` on Node v22.23.2 / macOS arm64. It again processed 50,000 synthetic rows (4,444,496 bytes) and confirmed the formula-cell, worker-budget, and concurrency guards. The refreshed readings were 51.41 ms parsing (~972,523 rows/s), 5.68 ms descriptive summary, 2.10 ms exact rank-sum DP, 76.30 ms for the 100,000-permutation worker, 11.03 ms observed maximum event-loop delay, and 89,325,568 bytes process RSS at the end of the run. These are single-run local synthetic measurements, not peak RSS or service-load measurements; the release gate remains open.
+
 ## Local experiment
 
 Ran `tsx scripts/spikes/spike4-analytics.ts` on 2026-12-14 using Node v22.23.2, macOS arm64. The generated fixture contains 50,000 rows and is 4,444,496 bytes (under the 5 MiB hard limit). It is synthetic and created only for this benchmark; the harness removed its temporary fixture after the run.

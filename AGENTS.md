@@ -2,6 +2,7 @@
 
 > **Normative Specification:** [`docs/architecture/ZORA — Technical Architecture & Engineering Specification - Google Docs.pdf`](docs/architecture/ZORA%20—%20Technical%20Architecture%20%26%20Engineering%20Specification%20-%20Google%20Docs.pdf) (**v1.0**, supersedes v1.5 in full).
 > Whenever code or older notes conflict with the v1.0 PDF, the v1.0 PDF is authoritative.
+> **Agent handoff:** Read [`docs/AGENT_HANDOFF.md`](docs/AGENT_HANDOFF.md) for current repository status, verified local checks, and ordered remaining work. `TODO.md` is gitignored and is only a local checklist.
 
 ---
 
@@ -38,15 +39,15 @@
      - `experiments.ts` (§7 deterministic sample-size & duration planner)
    - `packages/domain/tests/domain.test.ts` — Boundary unit tests.
 3. **Engineering Checklist:** `TODO.md` (gitignored in `.gitignore`) tracks Phase 0 through Phase 5 & production readiness.
-4. **Backend foundation (partial):**
-   - `apps/api/` — NestJS API with Clerk JWT/JWKS auth, workspace/brand routes, health checks, CSV preview/confirm/status/archive, descriptive summary, worker-thread exploratory analysis, deterministic evidence-backed recommendation drafts, content pillar/tag review, and controlled experiment create/submit/approve/bind/evaluate routes.
+4. **Backend foundation (local implementation; runtime acceptance incomplete):**
+   - `apps/api/` — NestJS API with Clerk JWT/JWKS auth, workspace/brand/member and immutable memory routes, strategy/approval workflows, CSV and analytics/recommendation workflows, experiments, provider credentials, guarded BYOK strategy/recommendation proposals, workspace deletion fencing, and centralized idempotency/usage reservations. The Next.js page configures the in-memory API client, but most Vite screens still use prototype state.
    - `packages/domain/` — deterministic CSV parser, metric definitions, maturity/exploratory engine, recommendation validator, and experiment planner. Build this workspace package before compiling or running the API.
-   - `packages/db/` + `prisma/` — Prisma 7 Neon adapter, tenant schema, SQL migrations, restricted `zora_app` runtime connection, and transaction-local actor/workspace context. Phase 2/3 tables are authored in the local migration but are not deployed. The Neon development endpoint has pooled-role RLS smoke evidence. Before another migration deploy, reconcile the recorded checksum for migration 003 and verify a dev-only direct URL. Never use an unverified direct URL for migration work.
+   - `packages/db/` + `prisma/` — Prisma 7 Neon adapter, tenant schema, local SQL migrations, restricted `zora_app` runtime connection, transaction-local actor/workspace context, and an operator erasure path retaining usage/audit tombstones. Local migrations 004–007 remain unapplied to Neon. Migration 003 has a recorded checksum mismatch; reconcile it before any remote migration and never use an unverified direct URL.
    - `packages/contracts/` — Zod request/response schemas with generated OpenAPI and JSON Schema artifacts under `dist/`; keep new API request schemas and paths in sync.
-   - CSV preview needs `CSV_PREVIEW_SIGNING_KEY` (at least 32 bytes). No provider/LLM call is enabled; recommendation fields remain deterministic until BYOK and cost confirmation are implemented.
+   - BYOK is implemented locally with fixed provider endpoints, DNS/IP validation and pinning, bounded requests, explicit confirmation, and nonzero workspace caps. No live provider request has been made. Production Secret Manager delivery and privileged erasure-role verification remain open. CSV preview needs `CSV_PREVIEW_SIGNING_KEY` (at least 32 bytes).
 
 ### Target Production Stack (§0, §16 — Not Yet Built)
-- **Monorepo:** `apps/web` (Next.js App Router on Vercel — non-commercial Hobby only during private dev), `apps/api` (NestJS on GCP Cloud Run `zora-api`), `packages/{db,domain,contracts,api-client,ui,design-tokens,observability}`, `prisma/` (Neon PostgreSQL Free + Prisma + reviewed raw SQL migrations), `infra/`, `.github/workflows/`. The API, database, and contracts packages are present as foundations; the Next.js app, remaining shared packages, full workflows, CI, and deployment are not complete.
+- **Monorepo:** `apps/web` (Next.js App Router on Vercel — non-commercial Hobby only during private dev), `apps/api` (NestJS on GCP Cloud Run `zora-api`), `packages/{db,domain,contracts,api-client,ui,design-tokens,observability}`, `prisma/` (Neon PostgreSQL Free + Prisma + reviewed raw SQL migrations), `infra/`, `.github/workflows/`. The app and shared package shells exist locally; customer screens are not fully API-backed, full integration/E2E suites are unfinished, and CI/deployment have not been accepted.
 - **Contracts:** Canonical TypeScript/Zod schemas in `packages/contracts`, publishing OpenAPI / JSON Schema.
 
 ---
@@ -127,9 +128,9 @@ npm run build     # Production Vite bundle
 
 ## 7. Next Engineering Milestones
 
-Follow `TODO.md` strictly in order:
-1. **Phase 0:** Execute and document all 5 validation spikes in `docs/architecture/spikes/` (Spikes 4 and 5 are hard release gates).
-2. **Phase 1:** Scaffold `packages/contracts`, `apps/api` (NestJS), `apps/web` (Next.js), Prisma + raw SQL migrations, Clerk auth, BYOK encryption/SSRF, idempotency/deletion fencing, and Strategy → Approval.
-3. **Phase 2:** CSV preview/confirm pipeline, `@zora/domain` worker-thread analytics execution, immutable `analysis_results` / `evidence_items`, and validated Recommendations.
-4. **Phase 3:** Controlled experiment design, pre-publication planned slots, manual CSV post binding, and inconclusive UX.
-5. **Verification & Launch:** Unit (11 areas), Integration (18 cases + prompt-injection fixtures), Playwright E2E (12 flows), CI/CD, Cloud Run (`min=0`, `max=1`, `--no-cpu-boost`), Secret Manager, cost alerts, and India DPDP Act readiness.
+Follow `TODO.md` strictly in order and keep `docs/AGENT_HANDOFF.md` current:
+1. **Phase 0:** Close live Clerk, Neon checksum/recovery, pooled concurrency, production-path CSV, and region/latency release gates. Spikes 4 and 5 are hard release gates.
+2. **Phase 1:** Validate local workflows and the privileged erasure path; finish production Secret Manager/key operations and migration reconciliation before remote deployment.
+3. **Phase 2–3:** Complete API-backed frontend workflows, recommendation/experiment integration acceptance, and deterministic evidence boundary checks.
+4. **Verification & Launch:** Remaining integration scenarios, prompt-injection fixtures, Playwright E2E (12 flows), CI execution/secret scanning, operational recovery, Cloud Run and cost controls only after owner approval, and India DPDP Act readiness.
+5. **Phase 4/5:** Keep deferred until measured need, a dedicated ADR, and required owner decisions are in place.

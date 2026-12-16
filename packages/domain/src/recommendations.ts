@@ -24,16 +24,19 @@ export function validateRecommendationModelOutput(params: {
   }
 
   const allowedNums = new Set(params.allowedNumericTokens);
-  const foundNums = combined.match(/\b\d+(?:\.\d+)?%?\b/g) ?? [];
+  const evidenceIdPattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi;
+  const textualEvidenceIds = combined.match(evidenceIdPattern) ?? [];
+  const numericText = combined.replace(evidenceIdPattern, ' ');
+  const foundNums = numericText.match(/\b\d+(?:\.\d+)?%?\b/g) ?? [];
   for (const num of foundNums) {
     if (!allowedNums.has(num)) {
       violations.push(`Unallowlisted numeric token "${num}" in model prose`);
     }
   }
 
-  const allowedEv = new Set(params.allowedEvidenceIds);
-  for (const evId of params.citedEvidenceIds) {
-    if (!allowedEv.has(evId)) {
+  const allowedEv = new Set(params.allowedEvidenceIds.map((id) => id.toLowerCase()));
+  for (const evId of new Set([...params.citedEvidenceIds, ...textualEvidenceIds])) {
+    if (!allowedEv.has(evId.toLowerCase())) {
       violations.push(`Unsupported evidence ID "${evId}" cited by model`);
     }
   }

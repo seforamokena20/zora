@@ -21,9 +21,14 @@ import {
 } from '@zora/contracts';
 import { CSV_IMPORT_MAX_BYTES, CSV_IMPORT_MAX_ROWS, computeEngagementRate, parseCsvMetricNumber, parseCsvText, resolveCsvColumnMapping } from '@zora/domain';
 import { AuthorizationService } from '../auth/authorization.service.js';
+import { requireAction } from '../auth/policy.js';
 import { ClerkAuthGuard, type ClerkRequest } from '../auth/clerk-auth.guard.js';
 
 const MAPPING_VERSION = 'csv-mapping-v1';
+function mappingVersionFor(mapping: CsvColumnMapping): string {
+  const canonical = Object.entries(mapping).filter(([, value]) => typeof value === 'string').sort(([a], [b]) => a.localeCompare(b));
+  return `${MAPPING_VERSION}:${sha256(JSON.stringify(canonical))}`;
+}
 const IMPORT_LEASE_MS = 90_000;
 type CsvColumnMapping = (typeof csvColumnMappingSchema)['_output'];
 type PreviewClaims = {
@@ -39,10 +44,6 @@ type PreviewClaims = {
   actorId: string;
   expiresAt: number;
 };
-
-function requireWriter(role: string): void {
-  if (role !== 'OWNER' && role !== 'ADMIN' && role !== 'EDITOR') throw new ForbiddenException();
-}
 
 function signingKey(): Buffer {
   const key = process.env.CSV_PREVIEW_SIGNING_KEY;
@@ -73,10 +74,10 @@ function verifyClaims(token: string): PreviewClaims {
   if (!claims || typeof claims.jti !== 'string' || typeof claims.fileSha256 !== 'string' ||
       typeof claims.observedAt !== 'string' || typeof claims.workspaceId !== 'string' ||
       typeof claims.brandId !== 'string' || typeof claims.actorId !== 'string' ||
-      typeof claims.expiresAt !== 'number' || claims.mappingVersion !== MAPPING_VERSION ||
+      typeof claims.expiresAt !== 'number' || !claims.mappingVersion.startsWith(`${MAPPING_VERSION}:`) ||
       (claims.snapshotKind !== 'CUMULATIVE' && claims.snapshotKind !== 'PER_POST') ||
       (claims.engagementDenominator !== 'REACH' && claims.engagementDenominator !== 'IMPRESSIONS') ||
-      !claims.mapping || claims.expiresAt <= Date.now()) {
+      !claims.mapping || claims.mappingVersion !== mappingVersionFor(claims.mapping) || claims.expiresAt <= Date.now()) {
     throw new ConflictException('PREVIEW_TOKEN_EXPIRED');
   }
   return claims;
@@ -129,14 +130,14 @@ export class CsvImportController {
     }
 
     return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ role, user }) => {
-      requireWriter(role);
+      requireAction(role, 'WRITE_BRAND');
       const claims: PreviewClaims = {
         jti: randomUUID(),
         fileSha256: sha256(bytes),
         observedAt: observedAt.toISOString(),
         snapshotKind: input.snapshotKind,
         engagementDenominator: input.engagementDenominator,
-        mappingVersion: MAPPING_VERSION,
+        mappingVersion: mappingVersionFor(input.mapping),
         mapping: input.mapping,
         workspaceId,
         brandId,
@@ -180,8 +181,8 @@ export class CsvImportController {
     }
     if (sha256(bytes) !== claims.fileSha256) throw new ConflictException('PREVIEW_FILE_MISMATCH');
 
-    const claim = await this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, user, role }) => {
-      requireWriter(role);
+    const claim = await this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, user, role }) => {
+      requireAction(role, 'WRITE_BRAND');
       if (claims.actorId !== user.id) throw new ConflictException('PREVIEW_FILE_MISMATCH');
       const now = new Date();
       const leaseExpiresAt = new Date(now.getTime() + IMPORT_LEASE_MS);
@@ -189,6 +190,15 @@ export class CsvImportController {
         where: { workspaceId, brandId, previewTokenId: claims.jti },
       });
       if (!existing) {
+        const duplicate = await tx.csvImport.findFirst({
+          where: {
+            workspaceId, brandId, status: 'CONFIRMED',
+            observedAt: new Date(claims.observedAt), mappingVersion: claims.mappingVersion,
+            fileSha256: claims.fileSha256,
+          },
+          select: { id: true, leaseGeneration: true, status: true },
+        });
+        if (duplicate) return { ...duplicate, duplicate: true };
         const created = await tx.csvImport.create({
           data: {
             workspaceId, brandId, createdBy: user.id, status: 'PROCESSING',
@@ -276,8 +286,8 @@ export class CsvImportController {
       const uniqueRows = [...firstByDedup.values()];
       const batchSize = 500;
       let newPostsCreated = 0;
-      await this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
-        requireWriter(role);
+      await this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
+        requireAction(role, 'WRITE_BRAND');
         const current = await tx.csvImport.findFirst({ where: { id: claim.id, status: 'PROCESSING', leaseGeneration: claim.leaseGeneration } });
         if (!current) throw new ConflictException('IMPORT_LEASE_LOST');
         for (let offset = 0; offset < uniqueRows.length; offset += batchSize) {
@@ -375,8 +385,8 @@ export class CsvImportController {
       };
     } catch (error) {
       const errorCode = error instanceof ConflictException ? 'IMPORT_LEASE_LOST' : 'IMPORT_PROCESSING_FAILED';
-      await this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
-        requireWriter(role);
+      await this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
+        requireAction(role, 'WRITE_BRAND');
         await tx.csvImport.updateMany({
           where: { id: claim.id, status: 'PROCESSING', leaseGeneration: claim.leaseGeneration },
           data: { status: 'FAILED', errorCode, leaseExpiresAt: null },
@@ -384,6 +394,25 @@ export class CsvImportController {
       }).catch(() => undefined);
       throw error;
     }
+  }
+
+  @Get()
+  async listImports(
+    @Req() request: ClerkRequest,
+    @Param('workspaceId') workspaceId: string,
+    @Param('brandId') brandId: string,
+  ) {
+    const actor = request.clerk;
+    if (!actor) throw new NotFoundException();
+    return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx }) => tx.csvImport.findMany({
+      where: { workspaceId, brandId },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: {
+        id: true, status: true, observedAt: true, mappingVersion: true, rowCount: true,
+        errorCode: true, createdAt: true, confirmedAt: true,
+      },
+    }));
   }
 
   @Get(':importId')
@@ -415,8 +444,8 @@ export class CsvImportController {
   ) {
     const actor = request.clerk;
     if (!actor) throw new NotFoundException();
-    return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
-      requireWriter(role);
+    return this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
+      requireAction(role, 'WRITE_BRAND');
       const archived = await tx.csvImport.updateMany({
         where: { id: importId, workspaceId, brandId, status: 'CONFIRMED' },
         data: { status: 'ARCHIVED' },

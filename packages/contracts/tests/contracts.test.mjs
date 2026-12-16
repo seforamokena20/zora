@@ -5,6 +5,7 @@ import {
   createBrandRequestSchema,
   createWorkspaceRequestSchema,
   jsonSchemas,
+  recommendationGenerateRequestSchema,
   updateBrandRequestSchema,
   updateWorkspaceRequestSchema,
 } from '../dist/index.js';
@@ -48,4 +49,14 @@ test('generated JSON schemas expose strict objects and nullable website values',
   assert.equal(jsonSchemas.CreateWorkspaceRequest.additionalProperties, false);
   const brandProperties = jsonSchemas.CreateBrandRequest.properties;
   assert.deepEqual(brandProperties.websiteUrl.anyOf.map((variant) => variant.type), ['string', 'null']);
+});
+
+test('recommendation generation defaults to deterministic and requires full confirmation for BYOK', () => {
+  const analysisResultId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  assert.equal(recommendationGenerateRequestSchema.parse({ analysisResultId }).mode, 'DETERMINISTIC');
+  assert.equal(recommendationGenerateRequestSchema.safeParse({ analysisResultId, mode: 'BYOK' }).success, false);
+  assert.equal(recommendationGenerateRequestSchema.safeParse({
+    analysisResultId, mode: 'BYOK', provider: 'OPENAI', model: 'gpt-4o-mini',
+    credentialId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', costConfirmed: true,
+  }).success, true);
 });

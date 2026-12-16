@@ -11,24 +11,13 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { bindExperimentPostRequestSchema, createExperimentRequestSchema, experimentOutcomeRequestSchema } from '@zora/contracts';
 import { planExperimentSampleSize, runExploratoryLocationShift, evaluatePostMaturity } from '@zora/domain';
 import { AuthorizationService } from '../auth/authorization.service.js';
+import { requireAction } from '../auth/policy.js';
 import { ClerkAuthGuard, type ClerkRequest } from '../auth/clerk-auth.guard.js';
-
-function requireWriter(role: string): void {
-  if (role !== 'OWNER' && role !== 'ADMIN' && role !== 'EDITOR') throw new ForbiddenException();
-}
-
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (value && typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
-    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
+import { canonicalPayloadHash, experimentApprovalPayload } from '../approvals/canonical-payload.js';
 
 function deterministicShuffle<T>(items: T[], seed: number): T[] {
   const result = [...items];
@@ -87,8 +76,8 @@ export class ExperimentsController {
       seed,
     );
     const startsAt = new Date(input.plannedStartAt);
-    return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, user, role }) => {
-      requireWriter(role);
+    return this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, user, role }) => {
+      requireAction(role, 'WRITE_BRAND');
       await tx.experiment.create({
         data: {
           id: experimentId, workspaceId, brandId, name: input.name, designStatus,
@@ -159,24 +148,14 @@ export class ExperimentsController {
   ) {
     const actor = request.clerk;
     if (!actor) throw new NotFoundException();
-    return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, user, role }) => {
-      requireWriter(role);
+    return this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, user, role }) => {
+      requireAction(role, 'WRITE_BRAND');
       const experiment = await tx.experiment.findFirst({
         where: { id: experimentId, workspaceId, brandId, status: 'DRAFT' },
         include: { variants: { orderBy: { id: 'asc' } }, slots: { orderBy: { slotNumber: 'asc' } } },
       });
       if (!experiment) throw new NotFoundException();
-      const subject = {
-        id: experiment.id,
-        name: experiment.name,
-        primaryMetric: experiment.primaryMetric,
-        designStatus: experiment.designStatus,
-        planner: experiment.plannerJson,
-        guardrails: experiment.guardrailsJson,
-        variants: experiment.variants.map((item) => ({ name: item.name, isControl: item.isControl, treatment: item.treatmentJson })),
-        slots: experiment.slots.map((item) => ({ number: item.slotNumber, at: item.plannedAt.toISOString(), variantId: item.variantId })),
-      };
-      const payloadHash = createHash('sha256').update(canonicalJson(subject)).digest('hex');
+      const payloadHash = canonicalPayloadHash(experimentApprovalPayload(experiment));
       await tx.approval.create({
         data: {
           workspaceId, brandId, subjectType: 'EXPERIMENT', subjectId: experiment.id,
@@ -206,8 +185,8 @@ export class ExperimentsController {
     const parsed = bindExperimentPostRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Invalid experiment post binding.');
     const { postId } = parsed.data;
-    return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
-      requireWriter(role);
+    return this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
+      requireAction(role, 'WRITE_BRAND');
       const slot = await tx.experimentPlannedSlot.findFirst({
         where: {
           id: slotId, experimentId, workspaceId, brandId, status: 'PLANNED',
@@ -244,8 +223,8 @@ export class ExperimentsController {
     const parsed = experimentOutcomeRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Invalid experiment evaluation request.');
     const { observedAt, snapshotKind, denominatorKind, windowDays } = parsed.data;
-    return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
-      requireWriter(role);
+    return this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
+      requireAction(role, 'WRITE_BRAND');
       const experiment = await tx.experiment.findFirst({
         where: { id: experimentId, workspaceId, brandId, status: { in: ['APPROVED', 'RUNNING'] } },
         select: { id: true, primaryMetric: true, randomizationSeed: true },

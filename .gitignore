@@ -2,6 +2,7 @@ node_modules/
 .pnpm-store/
 build/
 dist/
+.next/
 coverage/
 .DS_Store
 *.log
@@ -11,3 +12,5 @@ TODO.md
 .neon
 packages/db/src/generated/
 packages/db/dist/
+test-results/
+playwright-report/

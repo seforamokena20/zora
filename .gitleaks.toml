@@ -1,0 +1,21 @@
+title = "ZORA secret scanning"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore dependencies, build artifacts, and synthetic test fixtures"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)\.next/''',
+  '''(^|/)dist/''',
+  '''(^|/)pnpm-lock\.yaml$''',
+  '''(^|/)bun\.lock$''',
+  '''(^|/)\.env\.example$''',
+  '''(^|/)tests?/''',
+  '''(^|/)scripts/tests/''',
+]
+regexes = [
+  '''sk_test_[A-Za-z0-9_]+''',
+  '''sk-test-[A-Za-z0-9_-]+''',
+]

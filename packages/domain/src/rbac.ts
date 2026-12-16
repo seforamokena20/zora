@@ -4,6 +4,33 @@ export type ApprovalSubjectType =
   | 'RECOMMENDATION'
   | 'EXPERIMENT';
 
+export type WorkspaceAction =
+  | 'READ'
+  | 'WRITE_BRAND'
+  | 'INVOKE_AI'
+  | 'MANAGE_MEMBERS'
+  | 'MANAGE_SETTINGS'
+  | 'MANAGE_CREDENTIALS'
+  | 'DELETE_BRAND'
+  | 'DELETE_WORKSPACE';
+
+export function canPerformWorkspaceAction(
+  role: MemberRole,
+  action: WorkspaceAction,
+  aiEnabled = false,
+): boolean {
+  switch (action) {
+    case 'READ': return true;
+    case 'WRITE_BRAND': return canWriteBrandData(role);
+    case 'INVOKE_AI': return aiEnabled && canWriteBrandData(role);
+    case 'MANAGE_MEMBERS':
+    case 'MANAGE_SETTINGS':
+    case 'MANAGE_CREDENTIALS': return canManageWorkspaceSettings(role);
+    case 'DELETE_BRAND': return canDeleteBrand(role);
+    case 'DELETE_WORKSPACE': return canDeleteWorkspace(role);
+  }
+}
+
 export function canWriteBrandData(role: MemberRole): boolean {
   return role === 'OWNER' || role === 'ADMIN' || role === 'EDITOR';
 }

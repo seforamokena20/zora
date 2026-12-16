@@ -7,3 +7,6 @@ allowBuilds:
   esbuild: false
   prisma: true
   protobufjs: false
+
+overrides:
+  effect: 3.22.1

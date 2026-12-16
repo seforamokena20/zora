@@ -13,11 +13,8 @@ import {
 } from '@nestjs/common';
 import { contentPillarRequestSchema, postPillarTagRequestSchema } from '@zora/contracts';
 import { AuthorizationService } from '../auth/authorization.service.js';
+import { requireAction } from '../auth/policy.js';
 import { ClerkAuthGuard, type ClerkRequest } from '../auth/clerk-auth.guard.js';
-
-function requireWriter(role: string): void {
-  if (!['OWNER', 'ADMIN', 'EDITOR'].includes(role)) throw new ForbiddenException();
-}
 
 function normalizePillarName(value: string): string {
   return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleLowerCase('en-US').replace(/\s+/g, ' ');
@@ -53,8 +50,8 @@ export class ContentPillarsController {
     if (!actor) throw new NotFoundException();
     const parsed = contentPillarRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Invalid content pillar.');
-    return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
-      requireWriter(role);
+    return this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
+      requireAction(role, 'WRITE_BRAND');
       try {
         return await tx.contentPillar.create({
           data: {
@@ -70,6 +67,31 @@ export class ContentPillarsController {
         throw error;
       }
     });
+  }
+
+  @Get('posts')
+  async listPosts(
+    @Req() request: ClerkRequest,
+    @Param('workspaceId') workspaceId: string,
+    @Param('brandId') brandId: string,
+  ) {
+    const actor = request.clerk;
+    if (!actor) throw new NotFoundException();
+    return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx }) => tx.publishedPost.findMany({
+      where: { workspaceId, brandId },
+      orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+      take: 500,
+      select: {
+        id: true, platform: true, format: true, externalPostId: true, caption: true,
+        publishedAt: true, createdAt: true,
+        tags: {
+          select: {
+            status: true, source: true,
+            pillar: { select: { id: true, name: true } },
+          },
+        },
+      },
+    }));
   }
 
   @Get('posts/:postId/pillar-tags')
@@ -103,8 +125,8 @@ export class ContentPillarsController {
     if (!actor) throw new NotFoundException();
     const parsed = postPillarTagRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Invalid post pillar tag.');
-    return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
-      requireWriter(role);
+    return this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
+      requireAction(role, 'WRITE_BRAND');
       const post = await tx.publishedPost.findFirst({ where: { id: postId, workspaceId, brandId }, select: { id: true } });
       const pillar = await tx.contentPillar.findFirst({ where: { id: parsed.data.pillarId, workspaceId, brandId }, select: { id: true } });
       if (!post || !pillar) throw new NotFoundException();
@@ -159,8 +181,8 @@ export class ContentPillarsController {
   ) {
     const actor = request.clerk;
     if (!actor) throw new NotFoundException();
-    return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
-      requireWriter(role);
+    return this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
+      requireAction(role, 'WRITE_BRAND');
       const result = await tx.postPillarTag.updateMany({
         where: { workspaceId, brandId, postId, pillarId, status: 'PENDING' },
         data: { status, decidedAt: new Date() },

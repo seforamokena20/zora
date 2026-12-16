@@ -21,21 +21,27 @@ import {
   buildDeterministicFindingText,
   computeDescriptiveSummary,
   evaluatePostMaturity,
+  validateRecommendationModelOutput,
   type ExploratoryComparisonInput,
   type ExploratoryComparisonResult,
 } from '@zora/domain';
 import type { DatabaseTransaction } from '@zora/db';
 import { AuthorizationService } from '../auth/authorization.service.js';
+import { requireAction } from '../auth/policy.js';
 import { ClerkAuthGuard, type ClerkRequest } from '../auth/clerk-auth.guard.js';
+import { canonicalPayloadHash, recommendationApprovalPayload } from '../approvals/canonical-payload.js';
+import { isAllowedProviderModel, ProviderAdapterError, ProviderAdapterService, type LlmProvider } from '../security/provider-adapter.service.js';
+import { ProviderCredentialCryptoService } from '../security/provider-credential-crypto.service.js';
 
 type AnalysisMetric = 'REACH' | 'IMPRESSIONS' | 'SAVES' | 'INTERACTIONS' | 'ENGAGEMENT_RATE';
 
 function runAnalysisWorker(input: ExploratoryComparisonInput): Promise<ExploratoryComparisonResult> {
   return new Promise((resolve, reject) => {
-    const workerUrl = new URL(process.env.NODE_ENV === 'production' ? './location-shift.worker.js' : './location-shift.worker.ts', import.meta.url);
+    const runningCompiled = import.meta.url.endsWith('.js');
+    const workerUrl = new URL(runningCompiled ? './location-shift.worker.js' : './location-shift.worker.ts', import.meta.url);
     const worker = new Worker(workerUrl, {
       workerData: input,
-      ...(process.env.NODE_ENV === 'production' ? {} : { execArgv: ['--import', 'tsx'] }),
+      ...(runningCompiled ? {} : { execArgv: ['--import', 'tsx'] }),
     });
     let settled = false;
     const timeout = setTimeout(() => {
@@ -104,10 +110,27 @@ function objectJson(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+type RecommendationProse = { hypothesis: string; rationale: string; suggestedAction: string };
+
+function parseRecommendationProse(text: string): RecommendationProse | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const object = value as Record<string, unknown>;
+    const fields = ['hypothesis', 'rationale', 'suggestedAction'] as const;
+    if (fields.some((field) => typeof object[field] !== 'string' || !(object[field] as string).trim() || (object[field] as string).length > 2000)) return null;
+    return { hypothesis: object.hypothesis as string, rationale: object.rationale as string, suggestedAction: object.suggestedAction as string };
+  } catch { return null; }
+}
+
 @Controller('api/v1/workspaces/:workspaceId/brands/:brandId')
 @UseGuards(ClerkAuthGuard)
 export class AnalysisResultsController {
-  constructor(private readonly authorization: AuthorizationService) {}
+  constructor(
+    private readonly authorization: AuthorizationService,
+    private readonly providers: ProviderAdapterService,
+    private readonly credentialCrypto: ProviderCredentialCryptoService,
+  ) {}
 
   @Post('analysis-results')
   async compute(
@@ -122,7 +145,7 @@ export class AnalysisResultsController {
     if (!parsed.success) throw new BadRequestException('Invalid exploratory analysis request.');
     const input = parsed.data;
     const analysisId = randomUUID();
-    await this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
+    await this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, role }) => {
       if (role === 'VIEWER') throw new ForbiddenException('VIEWER_CANNOT_INVOKE_ANALYSIS');
       await tx.analysisResult.create({
         data: {
@@ -257,7 +280,7 @@ export class AnalysisResultsController {
       diagnostics = { errorCode: 'ANALYSIS_EXECUTION_FAILED', warnings: ['Analysis could not be completed; retry with a smaller cohort.'] };
       evidence = [{ key: 'ANALYSIS_FAILURE', payload: { errorCode: 'ANALYSIS_EXECUTION_FAILED' } }];
     }
-    const finalized = await this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx }) =>
+    const finalized = await this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx }) =>
       this.persistAnalysis(tx, analysisId, workspaceId, brandId, input, comparison, diagnostics, evidence));
     if (computationError) throw computationError;
     return finalized;
@@ -344,8 +367,12 @@ export class AnalysisResultsController {
     if (!actor) throw new NotFoundException();
     const parsed = recommendationGenerateRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Invalid recommendation request.');
-    const { analysisResultId } = parsed.data;
-    return this.authorization.withBrand(actor.userId, workspaceId, brandId, async ({ tx, user, role }) => {
+    const { analysisResultId, mode } = parsed.data;
+    if (mode === 'BYOK' && !isAllowedProviderModel(parsed.data.provider as LlmProvider, parsed.data.model!)) {
+      throw new BadRequestException('MODEL_NOT_ALLOWLISTED');
+    }
+    const runId = mode === 'BYOK' ? randomUUID() : null;
+    const prepared = await this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, user, role, workspace: contextWorkspace }) => {
       if (role === 'VIEWER') throw new ForbiddenException('VIEWER_CANNOT_MUTATE_RECOMMENDATIONS');
       const analysis = await tx.analysisResult.findFirst({
         where: { id: analysisResultId, workspaceId, brandId },
@@ -386,8 +413,150 @@ export class AnalysisResultsController {
           data: analysis.evidence.map((item) => ({ workspaceId, brandId, recommendationId, evidenceItemId: item.id })),
         });
       }
-      return { ...recommendation, evidenceIds: analysis.evidence.map((item) => item.id) };
+      if (mode !== 'BYOK' || !runId) {
+        return {
+          recommendation: { ...recommendation, evidenceIds: analysis.evidence.map((item) => item.id) },
+          deterministic: true as const,
+        };
+      }
+
+      const workspace = await tx.workspace.findUnique({ where: { id: workspaceId } });
+      if (!workspace || workspace.kind !== 'CUSTOMER' || !workspace.aiEnabled) throw new ConflictException('BYOK_DISABLED');
+      requireAction(role, 'INVOKE_AI', workspace.aiEnabled);
+      const provider = parsed.data.provider as LlmProvider;
+      const model = parsed.data.model!;
+      const credential = await tx.providerCredential.findFirst({
+        where: { id: parsed.data.credentialId, workspaceId, provider, status: 'ACTIVE' },
+      });
+      if (!credential) throw new NotFoundException();
+      const apiKey = this.credentialCrypto.decrypt({
+        keyCiphertext: credential.keyCiphertext, nonce: credential.nonce, authTag: credential.authTag,
+        wrappedDek: credential.wrappedDek, encryptionKeyVersion: credential.encryptionKeyVersion,
+      }, { workspaceId, credentialId: credential.id, provider });
+
+      const prompt = `Deterministic finding (authoritative, do not edit or restate as a new measurement): ${finding}\nAllowed evidence IDs: ${analysis.evidence.map((item) => item.id).join(', ') || 'none'}\nPropose cautious hypothesis, rationale, and suggested action based only on this finding. If evidence is insufficient, suggest what data to collect rather than asserting a performance change.`;
+      const reservedInputTokens = Math.ceil((prompt.length + 512) / 3) * 2;
+      const reservedOutputTokens = 512 * 2;
+      if (workspace.dailyTokenLimit < 1 || workspace.monthlyTokenLimit < 1 || workspace.dailyRequestLimit < 1) {
+        throw new ConflictException('AI_USAGE_LIMITS_NOT_CONFIGURED');
+      }
+      const now = new Date();
+      const dayStart = new Date(now); dayStart.setUTCHours(0, 0, 0, 0);
+      const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+      const totals = await tx.$queryRaw<Array<{ daily_tokens: bigint; monthly_tokens: bigint; daily_requests: bigint }>>`
+        SELECT
+          COALESCE(SUM(CASE WHEN created_at >= ${dayStart} THEN CASE WHEN status IN ('SETTLED','RELEASED')
+            THEN COALESCE(actual_input_tokens,0) + COALESCE(actual_output_tokens,0)
+            ELSE reserved_input_tokens + reserved_output_tokens END ELSE 0 END),0)::bigint AS daily_tokens,
+          COALESCE(SUM(CASE WHEN created_at >= ${monthStart} THEN CASE WHEN status IN ('SETTLED','RELEASED')
+            THEN COALESCE(actual_input_tokens,0) + COALESCE(actual_output_tokens,0)
+            ELSE reserved_input_tokens + reserved_output_tokens END ELSE 0 END),0)::bigint AS monthly_tokens,
+          COALESCE(SUM(CASE WHEN created_at >= ${dayStart} THEN COALESCE(actual_requests,reserved_requests) ELSE 0 END),0)::bigint AS daily_requests
+        FROM usage_reservations WHERE workspace_id = ${workspaceId}::uuid
+      `;
+      const usage = totals[0];
+      if (!usage || Number(usage.daily_tokens) + reservedInputTokens + reservedOutputTokens > workspace.dailyTokenLimit
+        || Number(usage.monthly_tokens) + reservedInputTokens + reservedOutputTokens > workspace.monthlyTokenLimit
+        || Number(usage.daily_requests) + 2 > workspace.dailyRequestLimit) {
+        throw new ConflictException('AI_USAGE_LIMIT_EXCEEDED');
+      }
+      const promptHash = sha256(`recommendation-byok-v1\n${prompt}`);
+      const run = await tx.aiRun.create({ data: {
+        id: runId, workspaceId, brandId, workflow: 'RECOMMENDATION_GENERATION', status: 'RUNNING',
+        input: { analysisResultId, finding }, modelProvider: provider, modelName: model,
+        promptHash, contractVersion: 'recommendation-proposal-v1', initiatedBy: user.id,
+      } });
+      const reservation = await tx.usageReservation.create({ data: {
+        workspaceId, actorId: user.id, aiRunId: run.id, provider, model,
+        reservedInputTokens, reservedOutputTokens, reservedRequests: 2,
+        leaseGeneration: 1n, workspaceWriteGeneration: contextWorkspace.writeGeneration,
+      } });
+      await tx.aiRunEvent.create({ data: {
+        workspaceId, aiRunId: runId, sequence: 1, eventType: 'RUN_STARTED', payload: { mode: 'BYOK', provider, model },
+      } });
+      return {
+        deterministic: false as const,
+        recommendation: { ...recommendation, evidenceIds: analysis.evidence.map((item) => item.id) },
+        finding, prompt, apiKey, provider, model, reservationId: reservation.id,
+      };
     });
+
+    if (prepared.deterministic) return prepared.recommendation;
+
+    let attempted = 0;
+    let requests = 0;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let result: Awaited<ReturnType<ProviderAdapterService['generate']>> | undefined;
+    let prose: RecommendationProse | null = null;
+    try {
+      attempted++;
+      result = await this.providers.generate({ provider: prepared.provider, model: prepared.model, apiKey: prepared.apiKey, prompt: prepared.prompt });
+      requests++;
+      inputTokens += result.usage.inputTokens;
+      outputTokens += result.usage.outputTokens;
+      prose = parseRecommendationProse(result.text);
+      const isValid = (candidate: RecommendationProse | null) => candidate !== null && validateRecommendationModelOutput({
+        ...candidate,
+        citedEvidenceIds: [],
+        allowedNumericTokens: prepared.finding.match(/\b\d+(?:\.\d+)?%?\b/g) ?? [],
+        allowedEvidenceIds: prepared.recommendation.evidenceIds,
+      }).valid;
+      if (!isValid(prose)) {
+        attempted++;
+        result = await this.providers.generate({
+          provider: prepared.provider, model: prepared.model, apiKey: prepared.apiKey,
+          prompt: JSON.stringify({ finding: prepared.finding, invalidProposal: result.text }), repair: true,
+        });
+        requests++;
+        inputTokens += result.usage.inputTokens;
+        outputTokens += result.usage.outputTokens;
+        prose = parseRecommendationProse(result.text);
+      }
+      if (!isValid(prose)) throw new ConflictException('MODEL_PROPOSAL_REJECTED');
+      const finalProse = prose as RecommendationProse;
+      const updatedRecommendation = await this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx }) => {
+        const updated = await tx.recommendation.update({
+          where: { id: prepared.recommendation.id },
+          data: { hypothesis: finalProse.hypothesis, rationale: finalProse.rationale, suggestedAction: finalProse.suggestedAction },
+          select: { id: true, status: true, finding: true, hypothesis: true, rationale: true, suggestedAction: true, createdAt: true },
+        });
+        await tx.aiRun.update({ where: { id: runId! }, data: {
+          status: 'PROPOSAL_READY', outputReference: finalProse, completedAt: new Date(),
+        } });
+        await tx.usageReservation.update({ where: { id: prepared.reservationId }, data: {
+          status: 'SETTLED', actualInputTokens: inputTokens, actualOutputTokens: outputTokens,
+          actualRequests: requests, settledAt: new Date(),
+        } });
+        await tx.aiRunEvent.create({ data: {
+          workspaceId, aiRunId: runId!, sequence: 2, eventType: 'PROPOSAL_READY', payload: { label: 'AI PROPOSAL — REVIEW REQUIRED' },
+        } });
+        return updated;
+      });
+      return { ...updatedRecommendation, evidenceIds: prepared.recommendation.evidenceIds, aiRunId: runId, generationStatus: 'PROPOSAL_READY' };
+    } catch (error) {
+      const unknown = error instanceof ProviderAdapterError && error.outcomeUnknown;
+      const code = unknown ? 'PROVIDER_OUTCOME_UNKNOWN' : 'PROVIDER_REQUEST_FAILED';
+      await this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx }) => {
+        await tx.aiRun.update({ where: { id: runId! }, data: {
+          status: 'FAILED', errorCode: code,
+          errorSummary: unknown ? 'The provider outcome could not be confirmed; this run will not be retried.' : 'Provider proposal generation failed.',
+          completedAt: new Date(),
+        } });
+        await tx.usageReservation.update({ where: { id: prepared.reservationId }, data: {
+          status: unknown ? 'OUTCOME_UNKNOWN' : 'RELEASED', actualInputTokens: inputTokens,
+          actualOutputTokens: outputTokens, actualRequests: unknown ? Math.max(requests, attempted) : requests,
+          settledAt: new Date(),
+        } });
+        await tx.aiRunEvent.create({ data: { workspaceId, aiRunId: runId!, sequence: 2, eventType: 'RUN_FAILED', payload: { code } } });
+      });
+      return {
+        ...prepared.recommendation,
+        aiRunId: runId,
+        generationStatus: 'FAILED',
+        generationError: code,
+      };
+    }
   }
 
   @Get('recommendations')
@@ -404,5 +573,43 @@ export class AnalysisResultsController {
       take: 100,
       include: { evidence: { select: { evidenceItem: { select: { id: true, evidenceKey: true, payload: true } } } } },
     }));
+  }
+
+  @Post('recommendations/:recommendationId/submit')
+  async submitRecommendation(
+    @Req() request: ClerkRequest,
+    @Param('workspaceId') workspaceId: string,
+    @Param('brandId') brandId: string,
+    @Param('recommendationId') recommendationId: string,
+  ) {
+    const actor = request.clerk;
+    if (!actor) throw new NotFoundException();
+    return this.authorization.withBrandWrite(actor.userId, workspaceId, brandId, async ({ tx, user, role }) => {
+      requireAction(role, 'WRITE_BRAND');
+      const rec = await tx.recommendation.findFirst({
+        where: { id: recommendationId, workspaceId, brandId, status: 'DRAFT' },
+      });
+      if (!rec) throw new NotFoundException();
+      const payloadHash = canonicalPayloadHash(recommendationApprovalPayload(rec));
+      const updated = await tx.recommendation.updateMany({
+        where: { id: recommendationId, workspaceId, brandId, status: 'DRAFT' },
+        data: { status: 'PENDING_APPROVAL' },
+      });
+      if (updated.count !== 1) throw new ConflictException('RECOMMENDATION_SUBMIT_CONFLICT');
+      const approval = await tx.approval.create({
+        data: {
+          workspaceId, brandId, subjectType: 'RECOMMENDATION', subjectId: rec.id,
+          subjectVersion: '1', payloadHash, status: 'PENDING', requestedBy: user.id,
+        },
+        select: { id: true, status: true, payloadHash: true, createdAt: true },
+      });
+      await tx.auditEvent.create({
+        data: {
+          workspaceId, brandId, actorType: 'USER', actorId: user.id, action: 'RECOMMENDATION_SUBMITTED',
+          resourceType: 'RECOMMENDATION', resourceId: rec.id, metadata: { payloadHash },
+        },
+      });
+      return { id: rec.id, status: 'PENDING_APPROVAL' as const, approval };
+    });
   }
 }

@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const workspaceKindSchema = z.enum(['CUSTOMER', 'DEMO']);
 export const memberRoleSchema = z.enum(['OWNER', 'ADMIN', 'EDITOR', 'VIEWER']);
+export const providerSchema = z.enum(['OPENAI', 'GOOGLE_GEMINI', 'ANTHROPIC']);
 
 export const meResponseSchema = z.object({
   userId: z.uuid(),
@@ -13,6 +14,16 @@ export const createWorkspaceRequestSchema = z.object({
 }).strict();
 export const updateWorkspaceRequestSchema = createWorkspaceRequestSchema.partial()
   .refine((value) => Object.values(value).some((field) => field !== undefined));
+export const updateWorkspaceAiRequestSchema = z.object({ aiEnabled: z.boolean() }).strict();
+export const deleteWorkspaceRequestSchema = z.object({ confirmationName: z.string().trim().min(1).max(120) }).strict();
+export const inviteWorkspaceMemberRequestSchema = z.object({
+  clerkSubject: z.string().trim().min(1).max(255),
+  role: z.enum(['ADMIN', 'EDITOR', 'VIEWER']),
+}).strict();
+export const updateWorkspaceMemberRequestSchema = z.object({
+  role: memberRoleSchema.optional(),
+  status: z.enum(['ACTIVE', 'SUSPENDED']).optional(),
+}).strict().refine((value) => value.role !== undefined || value.status !== undefined);
 
 export const workspaceResponseSchema = z.object({
   id: z.uuid(),
@@ -45,6 +56,47 @@ export const brandResponseSchema = z.object({
   primaryLanguage: z.string(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  memoryVersion: z.number().int().positive().optional(),
+}).strict();
+
+export const createBrandFactRequestSchema = z.object({
+  factKey: z.string().trim().min(1).max(120),
+  value: z.unknown(),
+  sourceReference: z.record(z.string(), z.unknown()).optional(),
+  validFrom: z.iso.datetime().optional(),
+}).strict();
+export const factProposalDecisionRequestSchema = z.object({
+  decisionNote: z.string().trim().max(1000).optional(),
+}).strict();
+export const strategyGenerateRequestSchema = z.object({
+  mode: z.enum(['MOCK', 'BYOK']),
+  objective: z.string().trim().min(1).max(4000),
+  provider: providerSchema.optional(),
+  model: z.string().trim().min(1).max(100).optional(),
+  credentialId: z.uuid().optional(),
+  costConfirmed: z.literal(true).optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.mode === 'BYOK' && (!value.provider || !value.model || !value.credentialId || value.costConfirmed !== true)) {
+    ctx.addIssue({ code: 'custom', path: ['costConfirmed'], message: 'BYOK generation requires a selected credential/model and explicit cost confirmation.' });
+  }
+});
+export const strategyDraftRequestSchema = z.object({
+  runId: z.uuid(),
+  name: z.string().trim().min(1).max(160),
+  strategyJson: z.record(z.string(), z.unknown()),
+  decisionNote: z.string().trim().max(1000).optional(),
+}).strict();
+export const approvalCreateRequestSchema = z.object({
+  subjectType: z.enum(['STRATEGY_VERSION', 'RECOMMENDATION', 'EXPERIMENT']),
+  subjectId: z.uuid(),
+}).strict();
+export const providerCredentialCreateRequestSchema = z.object({
+  provider: providerSchema,
+  label: z.string().trim().min(1).max(80),
+  apiKey: z.string().min(8).max(4096),
+}).strict();
+export const providerCredentialRotateRequestSchema = z.object({
+  apiKey: z.string().min(8).max(4096),
 }).strict();
 
 export const workspaceListResponseSchema = z.array(workspaceResponseSchema);
@@ -155,7 +207,16 @@ export const approvalDecisionRequestSchema = z.object({
 
 export const recommendationGenerateRequestSchema = z.object({
   analysisResultId: z.uuid(),
-}).strict();
+  mode: z.enum(['DETERMINISTIC', 'BYOK']).default('DETERMINISTIC'),
+  provider: providerSchema.optional(),
+  model: z.string().trim().min(1).max(100).optional(),
+  credentialId: z.uuid().optional(),
+  costConfirmed: z.literal(true).optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.mode === 'BYOK' && (!value.provider || !value.model || !value.credentialId || value.costConfirmed !== true)) {
+    ctx.addIssue({ code: 'custom', path: ['costConfirmed'], message: 'BYOK generation requires a selected credential/model and explicit cost confirmation.' });
+  }
+});
 
 export const bindExperimentPostRequestSchema = z.object({
   postId: z.uuid(),
@@ -170,9 +231,20 @@ export const contractSchemas = {
   MeResponse: meResponseSchema,
   CreateWorkspaceRequest: createWorkspaceRequestSchema,
   UpdateWorkspaceRequest: updateWorkspaceRequestSchema,
+  UpdateWorkspaceAiRequest: updateWorkspaceAiRequestSchema,
+  DeleteWorkspaceRequest: deleteWorkspaceRequestSchema,
+  InviteWorkspaceMemberRequest: inviteWorkspaceMemberRequestSchema,
+  UpdateWorkspaceMemberRequest: updateWorkspaceMemberRequestSchema,
   WorkspaceResponse: workspaceResponseSchema,
   CreateBrandRequest: createBrandRequestSchema,
   UpdateBrandRequest: updateBrandRequestSchema,
+  CreateBrandFactRequest: createBrandFactRequestSchema,
+  FactProposalDecisionRequest: factProposalDecisionRequestSchema,
+  StrategyGenerateRequest: strategyGenerateRequestSchema,
+  StrategyDraftRequest: strategyDraftRequestSchema,
+  ApprovalCreateRequest: approvalCreateRequestSchema,
+  ProviderCredentialCreateRequest: providerCredentialCreateRequestSchema,
+  ProviderCredentialRotateRequest: providerCredentialRotateRequestSchema,
   BrandResponse: brandResponseSchema,
   WorkspaceListResponse: workspaceListResponseSchema,
   BrandListResponse: brandListResponseSchema,
@@ -270,6 +342,43 @@ export const openApiDocument = {
         },
       },
     },
+    '/api/v1/workspaces/{workspaceId}/ai-settings': {
+      parameters: [{ name: 'workspaceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      patch: { operationId: 'updateWorkspaceAiSettings', security: [{ bearerAuth: [] }], requestBody: requestSchema('UpdateWorkspaceAiRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/members': {
+      parameters: [{ name: 'workspaceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      get: { operationId: 'listWorkspaceMembers', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/members/invitations': {
+      parameters: [{ name: 'workspaceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'inviteWorkspaceMember', security: [{ bearerAuth: [] }], requestBody: requestSchema('InviteWorkspaceMemberRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/members/invitations/accept': {
+      parameters: [{ name: 'workspaceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'acceptWorkspaceInvitation', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/members/{memberId}': {
+      parameters: [{ name: 'workspaceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }, { name: 'memberId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      patch: { operationId: 'updateWorkspaceMember', security: [{ bearerAuth: [] }], requestBody: requestSchema('UpdateWorkspaceMemberRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/deletion': {
+      parameters: [{ name: 'workspaceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'startWorkspaceDeletion', security: [{ bearerAuth: [] }], requestBody: requestSchema('DeleteWorkspaceRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/provider-credentials': {
+      parameters: [{ name: 'workspaceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      get: { operationId: 'listProviderCredentials', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+      post: { operationId: 'createProviderCredential', security: [{ bearerAuth: [] }], requestBody: requestSchema('ProviderCredentialCreateRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/provider-credentials/{credentialId}/rotate': {
+      parameters: [{ name: 'workspaceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }, { name: 'credentialId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'rotateProviderCredential', security: [{ bearerAuth: [] }], requestBody: requestSchema('ProviderCredentialRotateRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/provider-credentials/{credentialId}': {
+      parameters: [{ name: 'workspaceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }, { name: 'credentialId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      delete: { operationId: 'revokeProviderCredential', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
     '/api/v1/workspaces/{workspaceId}/brands': {
       get: {
         operationId: 'listBrands',
@@ -341,6 +450,51 @@ export const openApiDocument = {
         responses: { '200': { description: 'Brand archived.' } },
       },
     },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/facts': {
+      parameters: workspaceBrandPathParameters,
+      get: { operationId: 'listBrandFacts', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+      post: { operationId: 'createBrandFact', security: [{ bearerAuth: [] }], requestBody: requestSchema('CreateBrandFactRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/fact-proposals': {
+      parameters: workspaceBrandPathParameters,
+      get: { operationId: 'listBrandFactProposals', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/fact-proposals/{proposalId}/confirm': {
+      parameters: [...workspaceBrandPathParameters, { name: 'proposalId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'confirmBrandFactProposal', security: [{ bearerAuth: [] }], requestBody: requestSchema('FactProposalDecisionRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/fact-proposals/{proposalId}/reject': {
+      parameters: [...workspaceBrandPathParameters, { name: 'proposalId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'rejectBrandFactProposal', security: [{ bearerAuth: [] }], requestBody: requestSchema('FactProposalDecisionRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/memory/versions': {
+      parameters: workspaceBrandPathParameters,
+      get: { operationId: 'listBrandMemoryVersions', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/strategies': {
+      parameters: workspaceBrandPathParameters,
+      get: { operationId: 'listStrategies', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/strategies/generate': {
+      parameters: workspaceBrandPathParameters,
+      post: { operationId: 'generateStrategy', security: [{ bearerAuth: [] }], requestBody: requestSchema('StrategyGenerateRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/strategies/draft': {
+      parameters: workspaceBrandPathParameters,
+      post: { operationId: 'createStrategyDraft', security: [{ bearerAuth: [] }], requestBody: requestSchema('StrategyDraftRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/strategies/{strategyId}/versions/{versionId}/submit': {
+      parameters: [...workspaceBrandPathParameters, { name: 'strategyId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }, { name: 'versionId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'submitStrategy', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/ai-runs/{runId}': {
+      parameters: [...workspaceBrandPathParameters, { name: 'runId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      get: { operationId: 'getAiRun', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/ai-runs/{runId}/events': {
+      parameters: [...workspaceBrandPathParameters, { name: 'runId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      get: { operationId: 'getAiRunEvents', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
     '/api/v1/workspaces/{workspaceId}/brands/{brandId}/analytics/imports/preview': {
       parameters: workspaceBrandPathParameters,
       post: { operationId: 'previewCsvImport', security: [{ bearerAuth: [] }], requestBody: requestSchema('CsvPreviewRequest'), responses: { ...tenantSuccess, '413': { description: 'CSV exceeds the 5 MB limit.' } } },
@@ -377,6 +531,10 @@ export const openApiDocument = {
     '/api/v1/workspaces/{workspaceId}/brands/{brandId}/recommendations': {
       parameters: workspaceBrandPathParameters,
       get: { operationId: 'listRecommendations', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/recommendations/{recommendationId}/submit': {
+      parameters: [...workspaceBrandPathParameters, { name: 'recommendationId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'submitRecommendation', security: [{ bearerAuth: [] }], responses: tenantSuccess },
     },
     '/api/v1/workspaces/{workspaceId}/brands/{brandId}/content-pillars': {
       parameters: workspaceBrandPathParameters,
@@ -428,6 +586,18 @@ export const openApiDocument = {
     '/api/v1/workspaces/{workspaceId}/brands/{brandId}/approvals/{approvalId}/approve': {
       parameters: [...workspaceBrandPathParameters, { name: 'approvalId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
       post: { operationId: 'approveExperiment', security: [{ bearerAuth: [] }], requestBody: requestSchema('ApprovalDecisionRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/approvals': {
+      parameters: workspaceBrandPathParameters,
+      get: { operationId: 'listApprovals', security: [{ bearerAuth: [] }], responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/approvals/{approvalId}/reject': {
+      parameters: [...workspaceBrandPathParameters, { name: 'approvalId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'rejectStrategy', security: [{ bearerAuth: [] }], requestBody: requestSchema('ApprovalDecisionRequest'), responses: tenantSuccess },
+    },
+    '/api/v1/workspaces/{workspaceId}/brands/{brandId}/approvals/{approvalId}/request-changes': {
+      parameters: [...workspaceBrandPathParameters, { name: 'approvalId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { operationId: 'requestStrategyChanges', security: [{ bearerAuth: [] }], requestBody: requestSchema('ApprovalDecisionRequest'), responses: tenantSuccess },
     },
   },
   components: {

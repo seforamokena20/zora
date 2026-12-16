@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { createServer, type Server } from 'node:http';
-import { once } from 'node:events';
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import type { ExecutionContext } from '@nestjs/common';
@@ -14,10 +12,10 @@ const issuer = 'https://zora-spike.clerk.accounts.dev';
 const audience = 'zora-api';
 const authorizedParty = 'http://localhost:3000';
 const secretKey = `sk_test_${process.pid}_${Date.now()}`;
-let jwksServer: Server;
 let apiUrl: string;
 let publishedKeys: Array<Record<string, unknown>> = [];
 let fetchCount = 0;
+const originalFetch = globalThis.fetch;
 
 function createKey(kid: string): TestKey & { kid: string; jwk: Record<string, unknown> } {
   const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -70,25 +68,23 @@ async function authorize(token?: string): Promise<boolean> {
 }
 
 before(async () => {
-  process.env.NODE_ENV = 'test';
+  Object.assign(process.env, { NODE_ENV: 'test' });
   process.env.CLERK_SECRET_KEY = secretKey;
   process.env.CLERK_ISSUER = issuer;
   process.env.CLERK_AUDIENCE = audience;
   process.env.CLERK_AUTHORIZED_PARTIES = authorizedParty;
-  jwksServer = createServer((request, response) => {
-    if (request.url !== '/v1/jwks') {
-      response.writeHead(404).end();
-      return;
+  apiUrl = 'https://clerk-jwks-fixture.invalid';
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === 'string' || input instanceof URL ? String(input) : input.url;
+    if (url === `${apiUrl}/v1/jwks`) {
+      fetchCount += 1;
+      return new Response(JSON.stringify({ keys: publishedKeys }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
     }
-    fetchCount += 1;
-    response.writeHead(200, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ keys: publishedKeys }));
-  });
-  jwksServer.listen(0, '127.0.0.1');
-  await once(jwksServer, 'listening');
-  const address = jwksServer.address();
-  if (!address || typeof address === 'string') throw new Error('JWKS fixture did not bind');
-  apiUrl = `http://127.0.0.1:${address.port}`;
+    return originalFetch(input, init);
+  };
   process.env.CLERK_API_URL = apiUrl;
 });
 
@@ -98,10 +94,7 @@ after(async () => {
   delete process.env.CLERK_ISSUER;
   delete process.env.CLERK_AUDIENCE;
   delete process.env.CLERK_AUTHORIZED_PARTIES;
-  if (jwksServer?.listening) {
-    jwksServer.close();
-    await once(jwksServer, 'close');
-  }
+  globalThis.fetch = originalFetch;
 });
 
 test('accepts a valid bearer session token and caches the JWKS', async () => {

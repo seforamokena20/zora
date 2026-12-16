@@ -226,6 +226,19 @@ test('§9.4 (9a) Evidence Truth Rule validates AI prose and builds deterministic
     allowedEvidenceIds: ['ev_1'],
   });
   assert.equal(good.valid, true);
+
+  const supportedUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const unsupportedUuid = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  assert.equal(validateRecommendationModelOutput({
+    hypothesis: `Review evidence ${supportedUuid}.`, rationale: 'Explore one cautious option.',
+    suggestedAction: 'Collect another comparable sample.', citedEvidenceIds: [],
+    allowedNumericTokens: [], allowedEvidenceIds: [supportedUuid],
+  }).valid, true);
+  assert.equal(validateRecommendationModelOutput({
+    hypothesis: `Review evidence ${unsupportedUuid}.`, rationale: 'Explore one cautious option.',
+    suggestedAction: 'Collect another comparable sample.', citedEvidenceIds: [],
+    allowedNumericTokens: [], allowedEvidenceIds: [supportedUuid],
+  }).valid, false);
 });
 
 test('§7 deterministic experiment planner covers ESTIMABLE, DESIGN_NOT_ESTIMABLE, and INCONCLUSIVE', () => {
