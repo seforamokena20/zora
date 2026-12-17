@@ -10,6 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
+    "prelint": "pnpm --filter @zora/db build && pnpm --filter @zora/domain build && pnpm --filter @zora/contracts build && pnpm --filter @zora/api-client build",
     "lint": "tsc --noEmit",
     "test:unit": "node --import tsx --test packages/domain/tests/domain.test.ts packages/contracts/tests/contracts.test.mjs packages/api-client/tests/api-client.test.mjs packages/observability/tests/observability.test.mjs apps/api/tests/*.test.ts",
     "test:integration:postgres": "bash scripts/tests/run-postgres-integration.sh",
