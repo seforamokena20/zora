@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { LogOut, Plus, Settings } from 'lucide-react';
+import {
+  BarChart3,
+  CalendarDays,
+  Grid2X2,
+  Heart,
+  LogOut,
+  Plus,
+  Settings,
+  TrendingUp,
+} from 'lucide-react';
 import { UserButton } from '@clerk/react';
 import {
   SEED_ANALYSES,
@@ -1143,17 +1152,13 @@ export default function App({ clerkAuth }: AppProps = {}) {
     id: NavTab;
     label: string;
   }[] = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'brand', label: 'Brand Profile' },
-    { id: 'strategy', label: 'Strategy' },
-    { id: 'analytics', label: 'Analytics' },
-    { id: 'recommendations', label: 'Recommendations' },
-    { id: 'experiments', label: 'Experiments' },
-    {
-      id: 'approvals',
-      label:
-        pendingApprovalsCount > 0 ? `Approvals (${pendingApprovalsCount})` : 'Approvals',
-    },
+    { id: 'overview', label: 'Dashboard' },
+    { id: 'brand', label: 'Brand Hub' },
+    { id: 'strategy', label: 'AI Content Studio' },
+    { id: 'brand', label: 'Content Pillars' },
+    { id: 'approvals', label: pendingApprovalsCount > 0 ? `Draft Management (${pendingApprovalsCount})` : 'Draft Management' },
+    { id: 'experiments', label: 'Content Calendar' },
+    { id: 'recommendations', label: 'Post Preview & Export' },
   ];
 
   const kpis = SEED_KPI_BY_BRAND[activeBrand.id] ?? [
@@ -1181,46 +1186,78 @@ export default function App({ clerkAuth }: AppProps = {}) {
   const approvedStrategy = brandStrategies.find((s) => s.status === 'APPROVED');
   const pendingStrategy = brandStrategies.find((s) => s.status === 'PENDING_APPROVAL');
 
-  return (
-    <div className="min-h-screen bg-[#F6EFE6] text-[#2C2621] flex flex-col">
-      <div className="w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-10 pt-5 lg:pt-8">
-        {/* Sunlit Pill Header with primary navigation directly beside ZORA */}
-        <header className="relative z-30 bg-[#FFFBF5] border border-[#E4D8C8] rounded-full px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-3 sm:gap-4">
-          <div className="flex items-center gap-4 sm:gap-5 xl:gap-6 min-w-0 flex-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('overview')}
-              className="font-serif font-bold text-[21px] text-[#A8442A] tracking-[-0.02em] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              ZORA
-            </button>
+  const navIcons = {
+    overview: Grid2X2,
+    brand: Heart,
+    strategy: CalendarDays,
+    analytics: BarChart3,
+    recommendations: TrendingUp,
+    experiments: CalendarDays,
+    approvals: Grid2X2,
+    settings: Settings,
+  };
 
-            <nav
-              aria-label="Primary workspace navigation"
-              className="flex items-center gap-3 md:gap-4 xl:gap-5 text-[13px] font-medium text-[#6B5F55] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0 py-0.5"
-            >
-              {primaryNavItems.map((item) => {
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setActiveTab(item.id)}
-                    aria-current={active ? 'page' : undefined}
-                    className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      active
-                        ? 'text-[#A8442A] font-semibold'
-                        : 'text-[#6B5F55] hover:text-[#2C2621]'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </nav>
+  return (
+    <div className="min-h-screen bg-[#F6EFE6] text-[#2C2621] flex">
+      <aside className="fixed inset-y-0 left-0 z-40 w-[72px] bg-[#FFFBF5] border-r border-[#E4D8C8] flex flex-col items-center">
+        <button
+          type="button"
+          onClick={() => setActiveTab('overview')}
+          className="h-16 w-16 flex items-center justify-center border-b border-[#E4D8C8] cursor-pointer"
+          aria-label="ZORA overview"
+        >
+          <span className="w-8 h-8 rounded-lg bg-[#A8442A] text-white flex items-center justify-center font-serif font-bold text-[20px]">Z</span>
+        </button>
+
+        <nav aria-label="Primary workspace navigation" className="flex-1 w-full pt-3 flex flex-col items-center gap-1">
+          {primaryNavItems.map((item) => {
+            const active = activeTab === item.id;
+            const NavIcon = item.label === 'Brand Hub'
+              ? Heart
+              : item.label === 'Content Pillars'
+                ? Grid2X2
+                : navIcons[item.id];
+            return (
+              <button
+                key={`${item.id}-${item.label}`}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                title={item.label}
+                className={`w-full h-16 flex flex-col items-center justify-center gap-1 text-[10px] cursor-pointer transition-colors ${
+                  active
+                    ? 'text-[#A8442A] bg-[#F6EFE6] border-l-2 border-[#A8442A]'
+                    : 'text-[#6B5F55] hover:text-[#2C2621] hover:bg-[#F6EFE6]/60'
+                }`}
+              >
+                <NavIcon className="w-[18px] h-[18px]" strokeWidth={1.8} />
+                <span className="truncate max-w-14">{item.label.split(' ')[0]}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('settings')}
+          title="Settings"
+          aria-label="Settings"
+          className="h-16 w-16 flex flex-col items-center justify-center gap-1 border-t border-[#E4D8C8] text-[10px] text-[#6B5F55] hover:text-[#2C2621] cursor-pointer"
+        >
+          <Settings className="w-[18px] h-[18px]" strokeWidth={1.8} />
+          <span>Settings</span>
+        </button>
+      </aside>
+
+      <div className="ml-[72px] flex-1 min-w-0">
+        <header className="relative z-30 h-[72px] bg-[#FFFBF5] border-b border-[#E4D8C8] px-4 md:px-6 flex items-center justify-between gap-3 md:gap-4">
+          <div className="flex items-baseline gap-2 min-w-0 shrink-0 whitespace-nowrap">
+            <span className="text-[13px] text-[#6B5F55]">Overview</span>
+            <span className="text-[#A8442A]">›</span>
+            <span className="text-[13px] font-semibold text-[#2C2621]">Brand Dashboard</span>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 md:gap-3 shrink-0">
             <div className="relative">
               <button
                 type="button"
@@ -1363,10 +1400,9 @@ export default function App({ clerkAuth }: AppProps = {}) {
             </button>
           </div>
         </header>
-      </div>
 
-      {/* Main Viewport */}
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 lg:px-10 py-8">
+        {/* Main Viewport */}
+        <main className="flex-1 w-full min-w-0 px-5 py-5 overflow-hidden">
         {activeTab === 'overview' && (
           <OverviewScreen
             userName={session.user.full_name}
@@ -1547,7 +1583,8 @@ export default function App({ clerkAuth }: AppProps = {}) {
             }}
           />
         )}
-      </main>
+        </main>
+      </div>
 
       {/* Modals & Drawers */}
       <EvidenceDrawer

@@ -8,6 +8,10 @@ import {
   Play,
   Send,
   ShieldAlert,
+  Instagram,
+  Linkedin,
+  Download,
+  Sparkles,
   X,
 } from 'lucide-react';
 import type {
@@ -222,11 +226,10 @@ export function StrategyStudioScreen({
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E4D8C8] pb-5">
         <div className="space-y-1">
           <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[#2C2621]">
-            Strategy Studio
+            Strategy
           </h1>
           <p className="text-sm text-[#6B5F55]">
-            Quarterly content plans grounded in your verified Brand Profile (Memory v
-            {latestMemory?.version_number ?? 1}).
+            Generate and refine plans with AI.
           </p>
         </div>
 
@@ -243,7 +246,7 @@ export function StrategyStudioScreen({
             className="px-5 py-2.5 rounded-full bg-[#A8442A] hover:opacity-90 text-white text-[13px] font-semibold inline-flex items-center gap-2 transition-opacity cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
           >
             <Play className="w-3.5 h-3.5" />
-            <span>Create Strategy</span>
+            <span>New Strategy</span>
           </button>
         </div>
       </div>
@@ -445,53 +448,72 @@ export function StrategyStudioScreen({
         </section>
       )}
 
-      {/* Version Selector + Detail Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Version List */}
-        <aside className="lg:col-span-4 space-y-3">
-          <p className="text-[12px] font-semibold text-[#6B5F55]">
-            Immutable Strategy Versions ({strategies.length})
-          </p>
-          <div className="space-y-2.5">
-            {strategies.map((strat) => {
-              const selected = selectedStrategy?.id === strat.id;
-              return (
-                <button
-                  key={strat.id}
-                  type="button"
-                  onClick={() => setSelectedId(strat.id)}
-                  className={`w-full text-left rounded-2xl p-4 border transition-colors cursor-pointer space-y-2 ${
-                    selected
-                      ? 'bg-[#FFFBF5] border-[#A8442A]'
-                      : 'bg-[#FFFBF5]/75 border-[#E4D8C8] hover:bg-[#FFFBF5]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-base font-bold text-[#2C2621]">
-                      {strat.version_label}
-                    </span>
-                    <StatusTag status={strat.status} />
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-[12px] font-medium text-[#6B5F55]">
-                    <span>{strat.brand_memory_version_label}</span>
-                    {strat.is_mock_output && <MockOutputBadge />}
-                  </div>
-                </button>
-              );
-            })}
+      {/* Input + Strategy Split */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+<aside className="lg:col-span-5 rounded-2xl bg-[#FFFBF5] border border-[#E4D8C8] p-5 flex flex-col min-h-[520px]">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6B5F55]">The Input</p>
+            <p className="mt-1 text-[12px] text-[#6B5F55]">Ultra-focused AI Command Center</p>
+          </div>
+          <div className="mt-7">
+            <h2 className="text-[13px] font-bold text-[#2C2621] flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#A8442A]" />
+              AI Strategy Assistant
+            </h2>
+            <textarea
+              rows={3}
+              value={objectivePrompt}
+              onChange={(event) => setObjectivePrompt(event.target.value)}
+              className="mt-3 w-full resize-none rounded-xl border border-[#E4D8C8] bg-white px-4 py-3 text-[13px] leading-6 text-[#2C2621] outline-none focus:border-[#A8442A]"
+            />
+            <div className="mt-3 flex items-center justify-end">
+              <button
+                type="button"
+                onClick={startGeneration}
+                disabled={!aiPermitted || activeRun?.status === 'RUNNING'}
+                className="rounded-full bg-[#A8442A] px-4 py-2 text-[12px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+              >
+                <Sparkles className="w-3.5 h-3.5" />Generate
+              </button>
+            </div>
+          </div>
+          <div className="mt-auto pt-8">
+            <p className="text-[12px] font-bold text-[#2C2621]">Recent Versions</p>
+            <div className="mt-3 flex gap-2.5 overflow-x-auto pb-1">
+              {strategies.map((strat) => {
+                const selected = selectedStrategy?.id === strat.id;
+                return (
+                  <button
+                    key={strat.id}
+                    type="button"
+                    onClick={() => setSelectedId(strat.id)}
+                    className={`shrink-0 rounded-xl border px-3.5 py-3 text-left cursor-pointer ${selected ? 'border-[#A8442A] bg-[#FFFBF5]' : 'border-[#E4D8C8] bg-[#FFFCF7]'}`}
+                  >
+                    <span className="block max-w-[180px] truncate text-[11px] font-bold text-[#2C2621]">{strat.version_label}</span>
+                    <span className="mt-1.5 block"><StatusTag status={strat.status} /></span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </aside>
 
         {/* Right: Selected Strategy Card */}
         {selectedStrategy && (
-          <section className="lg:col-span-8 rounded-3xl bg-[#FFFBF5] border border-[#E4D8C8] p-6 sm:p-8 space-y-6">
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E4D8C8] pb-5">
+          <section className="lg:col-span-7 rounded-2xl bg-[#FFFBF5] border border-[#E4D8C8] p-5 space-y-5">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6B5F55]">The Strategy</p>
+              <p className="mt-1 text-[12px] text-[#6B5F55]">Ultra-clean, visual, high-hierarchy output</p>
+            </div>
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E4D8C8] pb-4">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-2xl font-bold text-[#2C2621]">
+                  <h2 className="text-[17px] font-bold text-[#2C2621] truncate">
                     {selectedStrategy.version_label}
                   </h2>
-                  <StatusTag status={selectedStrategy.status} />
+                  {selectedStrategy.status === 'PENDING_APPROVAL' && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#F5E2B8] text-[#593E0A] text-[10px] font-semibold">Needs approval</span>
+                  )}
                   {selectedStrategy.is_mock_output && <MockOutputBadge />}
                 </div>
                 <p className="text-[13px] text-[#6B5F55]">
@@ -504,11 +526,11 @@ export function StrategyStudioScreen({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowAuditDrawer(true)}
+                  onClick={() => setShowGenPanel(true)}
                   className="px-3.5 py-2 rounded-full border border-[#E4D8C8] bg-[#F6EFE6] text-[12px] font-medium text-[#6B5F55] hover:text-[#2C2621] inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <FileSearch className="w-3.5 h-3.5 text-[#A8442A]" />
-                  <span>Plan Details</span>
+                  <span>Refine</span>
                 </button>
                 {selectedStrategy.status === 'DRAFT' && (
                   <button
@@ -523,6 +545,14 @@ export function StrategyStudioScreen({
                 )}
                 <button
                   type="button"
+                  onClick={() => window.print()}
+                  className="px-3.5 py-2 rounded-full border border-[#E4D8C8] bg-[#F6EFE6] text-[12px] font-medium text-[#6B5F55] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export</span>
+                </button>
+                <button
+                  type="button"
                   disabled={!writable}
                   onClick={() => onCloneNewDraft(selectedStrategy)}
                   className="px-4 py-2 rounded-full border border-[#E4D8C8] bg-[#F6EFE6] hover:bg-[#F5E2B8] text-xs font-semibold text-[#2C2621] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
@@ -534,54 +564,63 @@ export function StrategyStudioScreen({
             </div>
 
             {/* Strategic Objective */}
-            <div className="space-y-2">
-              <h3 className="text-[12px] font-semibold text-[#6B5F55]">
-                Objective &amp; Positioning
-              </h3>
-              <p className="text-[15px] font-semibold text-[#2C2621] leading-relaxed">
+            <div className="space-y-1.5">
+              <h3 className="text-[12px] font-bold text-[#2C2621]">Core Objective</h3>
+              <p className="text-[13px] text-[#2C2621] leading-relaxed">
                 {selectedStrategy.objective}
-              </p>
-              <p className="text-[14px] text-[#6B5F55] leading-relaxed">
-                {selectedStrategy.positioning_note}
               </p>
             </div>
 
             {/* Content Pillars */}
-            <div className="space-y-3">
-              <h3 className="text-[12px] font-semibold text-[#6B5F55]">
-                Content Pillars &amp; Cadence
-              </h3>
-              <div className="divide-y divide-[#E4D8C8] border border-[#E4D8C8] rounded-2xl">
+            <div className="space-y-2.5">
+              <h3 className="text-[12px] font-bold text-[#2C2621]">Content Pillars</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {selectedStrategy.pillars.map((pillar) => (
-                  <div
-                    key={pillar.title}
-                    className="p-4 flex flex-wrap items-center justify-between gap-3"
-                  >
-                    <div className="space-y-0.5">
-                      <p className="text-sm font-bold text-[#2C2621]">{pillar.title}</p>
-                      <p className="text-[13px] text-[#6B5F55]">
-                        {pillar.channel_mix} · {pillar.cadence}
-                      </p>
+                  <div key={pillar.title} className="rounded-xl border border-[#E4D8C8] p-3.5 min-w-0">
+                    <div className="flex items-center gap-2 text-[10px] font-medium text-[#A8442A]">
+                      {pillar.channel_mix.toLowerCase().includes('instagram') ? <Instagram className="w-4 h-4" /> : <Linkedin className="w-4 h-4 text-[#2D6F9F]" />}
+                      <span>{pillar.channel_mix} · {pillar.cadence.split(' · ')[0]}</span>
                     </div>
-                    <span className="text-[12px] font-medium px-3 py-1 rounded-full bg-[#F5E2B8] text-[#593E0A]">
-                      {pillar.evidence_anchor}
-                    </span>
+                    <p className="mt-3 text-[13px] font-bold text-[#2C2621]">{pillar.title}</p>
+                    <p className="mt-2 text-[10px] text-[#6B5F55]">{pillar.cadence}</p>
                   </div>
                 ))}
               </div>
             </div>
 
+            {/* Weekly Schedule */}
+            <div className="space-y-2.5">
+              <h3 className="text-[12px] font-bold text-[#2C2621]">Weekly Schedule</h3>
+              <div className="grid grid-cols-7 gap-2">
+                {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day, index) => {
+                  const pillar = selectedStrategy.pillars[index % selectedStrategy.pillars.length];
+                  const active = index < 3;
+                  return (
+                    <div key={day} className="min-h-[82px] rounded-xl border border-[#E4D8C8] bg-white/40 px-2 py-2.5 text-center">
+                      <p className="text-[10px] font-bold text-[#2C2621]">{day}</p>
+                      {active && pillar && (
+                        <div className="mt-3 flex flex-col items-center gap-1">
+                          {pillar.channel_mix.toLowerCase().includes('instagram') ? <Instagram className="w-4 h-4 text-[#A8442A]" /> : <Linkedin className="w-4 h-4 text-[#2D6F9F]" />}
+                          <span className="max-w-full truncate text-[9px] text-[#6B5F55]">{pillar.channel_mix.replace('Instagram ', '').replace('LinkedIn ', '')}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Guardrails */}
             <div className="space-y-2">
-              <h3 className="text-[12px] font-semibold text-[#6B5F55]">Team Guardrails</h3>
-              <ul className="space-y-2 text-[14px] text-[#2C2621]">
-                {selectedStrategy.guardrails.map((g) => (
-                  <li key={g} className="flex items-start gap-2">
-                    <FileCheck2 className="w-4 h-4 text-[#263B1E] shrink-0 mt-0.5" />
-                    <span>{g}</span>
-                  </li>
+              <h3 className="text-[12px] font-bold text-[#2C2621]">Compliance &amp; Rules</h3>
+              <div className="flex flex-wrap gap-2">
+                {selectedStrategy.guardrails.map((guardrail) => (
+                  <span key={guardrail} className="inline-flex items-center gap-1.5 rounded-full border border-[#E4D8C8] bg-white/50 px-3 py-1.5 text-[10px] text-[#6B5F55]">
+                    {guardrail.toLowerCase().includes('monitor') || guardrail.toLowerCase().includes('unsubscribe') ? <span className="text-[#A8442A]">△</span> : <span className="text-[#263B1E]">✓</span>}
+                    {guardrail}
+                  </span>
                 ))}
-              </ul>
+              </div>
             </div>
           </section>
         )}
