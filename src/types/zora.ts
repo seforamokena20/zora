@@ -195,6 +195,54 @@ export interface StrategyVersion {
   created_by_name: string;
 }
 
+export type CalendarContentStatus = 'DRAFT' | 'PLANNED' | 'PUBLISHED';
+export type CalendarPlatform = 'Instagram' | 'LinkedIn' | 'Facebook' | 'TikTok';
+export type CalendarFormat = 'Reel' | 'Carousel' | 'Static Post' | 'Story' | 'Founder Text';
+export type DraftStatus = 'DRAFT' | 'READY' | 'PLANNED' | 'PUBLISHED' | 'ARCHIVED';
+
+export interface Draft {
+  id: string;
+  workspace_id: string;
+  brand_id: string;
+  title: string;
+  hook: string;
+  caption: string;
+  cta: string;
+  hashtags: string;
+  platform: CalendarPlatform;
+  format: CalendarFormat;
+  pillar: string;
+  internal_notes: string;
+  status: DraftStatus;
+  is_favorite: boolean;
+  folder: string;
+  tags: string[];
+  campaign: string;
+  source_strategy_id: string | null;
+  calendar_entry_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CalendarEntry {
+  id: string;
+  workspace_id: string;
+  brand_id: string;
+  title: string;
+  platform: CalendarPlatform;
+  format: CalendarFormat;
+  pillar: string;
+  caption: string;
+  hashtags: string;
+  scheduled_at: string;
+  internal_notes: string;
+  status: CalendarContentStatus;
+  draft_id: string | null;
+  source_strategy_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export type PostEligibility =
   | 'MATURE'
   | 'TOO_NEW'

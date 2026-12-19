@@ -16,7 +16,9 @@ import {
   SEED_BRANDS,
   SEED_BRAND_FACTS,
   SEED_BYOK_KEYS,
+  SEED_CALENDAR_ENTRIES,
   SEED_CSV_IMPORTS,
+  SEED_DRAFTS,
   SEED_EVIDENCE,
   SEED_EXPERIMENTS,
   SEED_FACT_PROPOSALS,
@@ -45,6 +47,8 @@ import type {
   BrandFactProposal,
   BrandMemoryVersion,
   ByokCredential,
+  CalendarEntry,
+  Draft,
   CsvImport,
   EvidenceItem,
   Experiment,
@@ -64,8 +68,8 @@ import { BrandIntelligenceScreen } from './components/screens/BrandIntelligenceS
 import { StrategyStudioScreen } from './components/screens/StrategyStudioScreen';
 import { AnalyticsScreen } from './components/screens/AnalyticsScreen';
 import { RecommendationsScreen } from './components/screens/RecommendationsScreen';
-import { ExperimentsScreen } from './components/screens/ExperimentsScreen';
-import { ApprovalsScreen } from './components/screens/ApprovalsScreen';
+import { ContentCalendarScreen } from './components/screens/ContentCalendarScreen';
+import { DraftManagementScreen } from './components/screens/DraftManagementScreen';
 import { SettingsScreen } from './components/screens/SettingsScreen';
 import { EvidenceDrawer } from './components/overlays/EvidenceDrawer';
 import { CsvImportModal } from './components/overlays/CsvImportModal';
@@ -148,6 +152,8 @@ export default function App({ clerkAuth }: AppProps = {}) {
   const [memoryVersions, setMemoryVersions] =
     useState<BrandMemoryVersion[]>(SEED_MEMORY_VERSIONS);
   const [strategies, setStrategies] = useState<StrategyVersion[]>(SEED_STRATEGIES);
+  const [calendarEntries, setCalendarEntries] = useState<CalendarEntry[]>(SEED_CALENDAR_ENTRIES);
+  const [drafts, setDrafts] = useState<Draft[]>(SEED_DRAFTS);
   const [csvImports, setCsvImports] = useState<CsvImport[]>(SEED_CSV_IMPORTS);
   const [recommendations, setRecommendations] =
     useState<Recommendation[]>(SEED_RECOMMENDATIONS);
@@ -244,6 +250,8 @@ export default function App({ clerkAuth }: AppProps = {}) {
   const brandEvidence = SEED_EVIDENCE.filter((e) => e.brand_id === activeBrand.id);
   const brandRecs = recommendations.filter((r) => r.brand_id === activeBrand.id);
   const brandExps = experiments.filter((e) => e.brand_id === activeBrand.id);
+  const brandCalendarEntries = calendarEntries.filter((entry) => entry.brand_id === activeBrand.id);
+  const brandDrafts = drafts.filter((draft) => draft.brand_id === activeBrand.id);
   const workspaceMembers = members.filter((m) => m.workspace_id === activeWorkspace.id);
   const workspaceByok = byokKeys.filter((k) => k.workspace_id === activeWorkspace.id);
   const workspaceReservations = reservations.filter(
@@ -558,6 +566,41 @@ export default function App({ clerkAuth }: AppProps = {}) {
     };
     setStrategies((prev) => [clone, ...prev]);
     showToast(`Created ${label} from ${source.version_label}`);
+  };
+
+  const handleSaveStrategyToDraftLibrary = (source: StrategyVersion) => {
+    if (!workspaceWritable) return;
+    const existing = drafts.find((draft) => draft.source_strategy_id === source.id && draft.brand_id === activeBrand.id);
+    if (existing) {
+      showToast(`“${source.version_label}” is already in Draft Management.`);
+      return;
+    }
+    const pillar = source.pillars[0];
+    const now = new Date().toISOString();
+    setDrafts((prev) => [...prev, {
+      id: createIdempotencyKey('draft'),
+      workspace_id: activeWorkspace.id,
+      brand_id: activeBrand.id,
+      title: source.version_label,
+      hook: source.objective,
+      caption: `${source.objective}\n\n${source.positioning_note}`,
+      cta: 'Save this plan and turn one idea into a post.',
+      hashtags: '#contentstrategy #brandvoice',
+      platform: pillar?.channel_mix.includes('LinkedIn') ? 'LinkedIn' : 'Instagram',
+      format: pillar?.channel_mix.includes('Reel') ? 'Reel' : pillar?.channel_mix.includes('Text') ? 'Founder Text' : 'Carousel',
+      pillar: pillar?.title ?? 'General Content',
+      internal_notes: 'Imported from AI Content Studio. Review before scheduling.',
+      status: 'DRAFT',
+      is_favorite: false,
+      folder: 'AI Studio imports',
+      tags: ['ai-generated', 'needs-edit'],
+      campaign: source.version_label,
+      source_strategy_id: source.id,
+      calendar_entry_id: null,
+      created_at: now,
+      updated_at: now,
+    }]);
+    showToast(`Saved “${source.version_label}” to Draft Management.`);
   };
 
   const handleGenerateRecommendation = (params: {
@@ -1115,6 +1158,204 @@ export default function App({ clerkAuth }: AppProps = {}) {
     showToast('Brand archived.');
   };
 
+  type CalendarEntryInput = Omit<CalendarEntry, 'id' | 'created_at' | 'updated_at'>;
+  type DraftInput = Omit<Draft, 'id' | 'created_at' | 'updated_at'>;
+
+  const draftStatusFromCalendar = (status: CalendarEntry['status']): Draft['status'] =>
+    status === 'PLANNED' ? 'PLANNED' : status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT';
+
+  const handleCreateCalendarEntry = (params: CalendarEntryInput) => {
+    if (!workspaceWritable) return;
+    const now = new Date().toISOString();
+    const draftId = params.draft_id ?? createIdempotencyKey('draft');
+    const calendarId = createIdempotencyKey('cal');
+    const linkedDraft = drafts.find((draft) => draft.id === params.draft_id);
+    if (!linkedDraft) {
+      setDrafts((prev) => [
+        ...prev,
+        {
+          id: draftId,
+          workspace_id: params.workspace_id,
+          brand_id: params.brand_id,
+          title: params.title,
+          hook: params.title,
+          caption: params.caption,
+          cta: '',
+          hashtags: params.hashtags,
+          platform: params.platform,
+          format: params.format,
+          pillar: params.pillar,
+          internal_notes: params.internal_notes,
+          status: draftStatusFromCalendar(params.status),
+          is_favorite: false,
+          folder: 'Calendar queue',
+          tags: [],
+          campaign: '',
+          source_strategy_id: params.source_strategy_id,
+          calendar_entry_id: calendarId,
+          created_at: now,
+          updated_at: now,
+        },
+      ]);
+    }
+    const entry: CalendarEntry = {
+      ...params,
+      draft_id: draftId,
+      id: calendarId,
+      workspace_id: activeWorkspace.id,
+      created_at: now,
+      updated_at: now,
+    };
+    setCalendarEntries((prev) => [...prev, entry]);
+    setSession((prev) => (prev ? { ...prev, active_brand_id: entry.brand_id } : prev));
+    showToast(`${entry.status === 'PLANNED' ? 'Planned' : 'Saved'} “${entry.title}” to the calendar.`);
+  };
+
+  const handleUpdateCalendarEntry = (
+    entryId: string,
+    patch: Partial<CalendarEntryInput>
+  ) => {
+    if (!workspaceWritable) return;
+    setCalendarEntries((prev) =>
+      prev.map((entry) =>
+        entry.id === entryId
+          ? { ...entry, ...patch, updated_at: new Date().toISOString() }
+          : entry
+      )
+    );
+    const entry = calendarEntries.find((item) => item.id === entryId);
+    if (entry?.draft_id) {
+      const draftPatch: Partial<DraftInput> = {};
+      if (patch.title !== undefined) draftPatch.title = patch.title;
+      if (patch.caption !== undefined) draftPatch.caption = patch.caption;
+      if (patch.hashtags !== undefined) draftPatch.hashtags = patch.hashtags;
+      if (patch.platform !== undefined) draftPatch.platform = patch.platform;
+      if (patch.format !== undefined) draftPatch.format = patch.format;
+      if (patch.pillar !== undefined) draftPatch.pillar = patch.pillar;
+      if (patch.internal_notes !== undefined) draftPatch.internal_notes = patch.internal_notes;
+      if (patch.status !== undefined) draftPatch.status = draftStatusFromCalendar(patch.status);
+      setDrafts((prev) => prev.map((draft) => draft.id === entry.draft_id ? { ...draft, ...draftPatch, updated_at: new Date().toISOString() } : draft));
+    }
+    showToast('Calendar content updated.');
+  };
+
+  const handleDeleteCalendarEntry = (entryId: string) => {
+    if (!workspaceWritable) return;
+    setCalendarEntries((prev) => prev.filter((entry) => entry.id !== entryId));
+    setDrafts((prev) => prev.map((draft) => draft.calendar_entry_id === entryId ? { ...draft, calendar_entry_id: null, status: 'READY', updated_at: new Date().toISOString() } : draft));
+    showToast('Calendar content deleted.');
+  };
+
+  const handleDuplicateCalendarEntry = (entryId: string) => {
+    if (!workspaceWritable) return;
+    const source = calendarEntries.find((entry) => entry.id === entryId);
+    if (!source) return;
+    const now = new Date().toISOString();
+    const calendarId = createIdempotencyKey('cal');
+    const draftId = createIdempotencyKey('draft');
+    setDrafts((prev) => [...prev, {
+      id: draftId,
+      workspace_id: source.workspace_id,
+      brand_id: source.brand_id,
+      title: `${source.title} (copy)`,
+      hook: source.title,
+      caption: source.caption,
+      cta: '',
+      hashtags: source.hashtags,
+      platform: source.platform,
+      format: source.format,
+      pillar: source.pillar,
+      internal_notes: source.internal_notes,
+      status: 'DRAFT',
+      is_favorite: false,
+      folder: 'Calendar queue',
+      tags: [],
+      campaign: '',
+      source_strategy_id: source.source_strategy_id,
+      calendar_entry_id: calendarId,
+      created_at: now,
+      updated_at: now,
+    }]);
+    setCalendarEntries((prev) => [
+      ...prev,
+      {
+        ...source,
+        id: calendarId,
+        draft_id: draftId,
+        title: `${source.title} (copy)`,
+        status: 'DRAFT',
+        created_at: now,
+        updated_at: now,
+      },
+    ]);
+    showToast('Duplicated as a new draft.');
+  };
+
+  const handleCreateDraft = (params: DraftInput): string | void => {
+    if (!workspaceWritable) return undefined;
+    const now = new Date().toISOString();
+    const draftId = createIdempotencyKey('draft');
+    setDrafts((prev) => [...prev, { ...params, id: draftId, created_at: now, updated_at: now }]);
+    showToast(`Saved “${params.title || 'Untitled draft'}” to Draft Management.`);
+    return draftId;
+  };
+
+  const handleUpdateDraft = (draftId: string, patch: Partial<DraftInput>) => {
+    if (!workspaceWritable) return;
+    const current = drafts.find((draft) => draft.id === draftId);
+    setDrafts((prev) => prev.map((draft) => draft.id === draftId ? { ...draft, ...patch, updated_at: new Date().toISOString() } : draft));
+    if (current?.calendar_entry_id) {
+      const calendarPatch: Partial<CalendarEntryInput> = {};
+      if (patch.title !== undefined) calendarPatch.title = patch.title;
+      if (patch.caption !== undefined) calendarPatch.caption = patch.caption;
+      if (patch.hashtags !== undefined) calendarPatch.hashtags = patch.hashtags;
+      if (patch.platform !== undefined) calendarPatch.platform = patch.platform;
+      if (patch.format !== undefined) calendarPatch.format = patch.format;
+      if (patch.pillar !== undefined) calendarPatch.pillar = patch.pillar;
+      if (patch.internal_notes !== undefined) calendarPatch.internal_notes = patch.internal_notes;
+      if (patch.status === 'PLANNED' || patch.status === 'PUBLISHED' || patch.status === 'DRAFT') calendarPatch.status = patch.status;
+      setCalendarEntries((prev) => prev.map((entry) => entry.id === current.calendar_entry_id ? { ...entry, ...calendarPatch, updated_at: new Date().toISOString() } : entry));
+    }
+  };
+
+  const handleDeleteDraft = (draftId: string) => {
+    if (!workspaceWritable) return;
+    const current = drafts.find((draft) => draft.id === draftId);
+    setDrafts((prev) => prev.filter((draft) => draft.id !== draftId));
+    if (current?.calendar_entry_id) setCalendarEntries((prev) => prev.filter((entry) => entry.id !== current.calendar_entry_id));
+    showToast('Draft removed.');
+  };
+
+  const handleDuplicateDraft = (draftId: string) => {
+    if (!workspaceWritable) return;
+    const source = drafts.find((draft) => draft.id === draftId);
+    if (!source) return;
+    const now = new Date().toISOString();
+    setDrafts((prev) => [...prev, { ...source, id: createIdempotencyKey('draft'), title: `${source.title} (copy)`, status: 'DRAFT', is_favorite: false, calendar_entry_id: null, created_at: now, updated_at: now }]);
+    showToast('Duplicated as a new draft.');
+  };
+
+  const handleToggleDraftFavorite = (draftId: string) => {
+    if (!workspaceWritable) return;
+    setDrafts((prev) => prev.map((draft) => draft.id === draftId ? { ...draft, is_favorite: !draft.is_favorite, updated_at: new Date().toISOString() } : draft));
+  };
+
+  const handleAddDraftToCalendar = (draftId: string, scheduledAt: string) => {
+    if (!workspaceWritable) return;
+    const draft = drafts.find((item) => item.id === draftId);
+    if (!draft) return;
+    const now = new Date().toISOString();
+    if (draft.calendar_entry_id) {
+      setCalendarEntries((prev) => prev.map((entry) => entry.id === draft.calendar_entry_id ? { ...entry, scheduled_at: scheduledAt, status: 'PLANNED', updated_at: now } : entry));
+    } else {
+      const calendarId = createIdempotencyKey('cal');
+      setCalendarEntries((prev) => [...prev, { id: calendarId, workspace_id: draft.workspace_id, brand_id: draft.brand_id, title: draft.title, platform: draft.platform, format: draft.format, pillar: draft.pillar, caption: draft.caption, hashtags: draft.hashtags, scheduled_at: scheduledAt, internal_notes: draft.internal_notes, status: 'PLANNED', draft_id: draft.id, source_strategy_id: draft.source_strategy_id, created_at: now, updated_at: now }]);
+      setDrafts((prev) => prev.map((item) => item.id === draftId ? { ...item, calendar_entry_id: calendarId, status: 'PLANNED', updated_at: now } : item));
+    }
+    setDrafts((prev) => prev.map((item) => item.id === draftId ? { ...item, status: 'PLANNED', updated_at: now } : item));
+    showToast('Draft added to the Content Calendar.');
+  };
+
   const handleDeleteWorkspace = (workspaceId: string) => {
     // §14.1 Deletion fence: ACTIVE -> DELETING -> DELETED, increment write_generation, revoke keys
     setWorkspaces((prev) =>
@@ -1153,13 +1394,23 @@ export default function App({ clerkAuth }: AppProps = {}) {
     label: string;
   }[] = [
     { id: 'overview', label: 'Dashboard' },
-    { id: 'brand', label: 'Brand Hub' },
+    { id: 'brand', label: 'Brand & Content' },
     { id: 'strategy', label: 'AI Content Studio' },
-    { id: 'brand', label: 'Content Pillars' },
     { id: 'approvals', label: pendingApprovalsCount > 0 ? `Draft Management (${pendingApprovalsCount})` : 'Draft Management' },
     { id: 'experiments', label: 'Content Calendar' },
     { id: 'recommendations', label: 'Post Preview & Export' },
   ];
+
+  const pageContext: Record<NavTab, { section: string; page: string }> = {
+    overview: { section: 'Overview', page: 'Brand Dashboard' },
+    brand: { section: 'Brand', page: 'Brand & Content' },
+    strategy: { section: 'Content', page: 'AI Content Studio' },
+    analytics: { section: 'Analytics', page: 'Analytics' },
+    recommendations: { section: 'Content', page: 'Post Preview & Export' },
+    experiments: { section: 'Content', page: 'Content Calendar' },
+    approvals: { section: 'Management', page: 'Draft Management' },
+    settings: { section: 'Workspace', page: 'Settings' },
+  };
 
   const kpis = SEED_KPI_BY_BRAND[activeBrand.id] ?? [
     {
@@ -1212,11 +1463,7 @@ export default function App({ clerkAuth }: AppProps = {}) {
         <nav aria-label="Primary workspace navigation" className="flex-1 w-full pt-3 flex flex-col items-center gap-1">
           {primaryNavItems.map((item) => {
             const active = activeTab === item.id;
-            const NavIcon = item.label === 'Brand Hub'
-              ? Heart
-              : item.label === 'Content Pillars'
-                ? Grid2X2
-                : navIcons[item.id];
+            const NavIcon = navIcons[item.id];
             return (
               <button
                 key={`${item.id}-${item.label}`}
@@ -1252,9 +1499,9 @@ export default function App({ clerkAuth }: AppProps = {}) {
       <div className="ml-[72px] flex-1 min-w-0">
         <header className="relative z-30 h-[72px] bg-[#FFFBF5] border-b border-[#E4D8C8] px-4 md:px-6 flex items-center justify-between gap-3 md:gap-4">
           <div className="flex items-baseline gap-2 min-w-0 shrink-0 whitespace-nowrap">
-            <span className="text-[13px] text-[#6B5F55]">Overview</span>
+            <span className="text-[13px] text-[#6B5F55]">{pageContext[activeTab].section}</span>
             <span className="text-[#A8442A]">›</span>
-            <span className="text-[13px] font-semibold text-[#2C2621]">Brand Dashboard</span>
+            <span className="text-[13px] font-semibold text-[#2C2621]">{pageContext[activeTab].page}</span>
           </div>
 
           <div className="flex items-center gap-2 md:gap-3 shrink-0">
@@ -1446,6 +1693,7 @@ export default function App({ clerkAuth }: AppProps = {}) {
             onRecordUnknownOutcome={handleRecordUnknownOutcome}
             onSubmitForApproval={handleSubmitStrategyForApproval}
             onCloneNewDraft={handleCloneStrategyDraft}
+            onSaveToDraftLibrary={handleSaveStrategyToDraftLibrary}
           />
         )}
 
@@ -1476,23 +1724,32 @@ export default function App({ clerkAuth }: AppProps = {}) {
         )}
 
         {activeTab === 'experiments' && (
-          <ExperimentsScreen
+          <ContentCalendarScreen
+            brand={activeBrand}
+            brands={workspaceBrands}
             role={activeRole}
-            experiments={brandExps}
-            csvImports={brandCsvImports}
-            onCreateExperiment={handleCreateExperiment}
-            onSubmitExperiment={handleSubmitExperiment}
-            onBindSlot={handleBindExperimentSlot}
+            entries={brandCalendarEntries}
+            strategies={brandStrategies}
+            onCreate={handleCreateCalendarEntry}
+            onUpdate={handleUpdateCalendarEntry}
+            onDelete={handleDeleteCalendarEntry}
+            onDuplicate={handleDuplicateCalendarEntry}
           />
         )}
 
         {activeTab === 'approvals' && (
-          <ApprovalsScreen
-            workspace={activeWorkspace}
-            currentUserId={session.user.id}
+          <DraftManagementScreen
+            brand={activeBrand}
+            brands={workspaceBrands}
             role={activeRole}
-            approvals={brandApprovals}
-            onDecide={handleApprovalDecision}
+            drafts={brandDrafts}
+            strategies={brandStrategies}
+            onCreate={handleCreateDraft}
+            onUpdate={handleUpdateDraft}
+            onDelete={handleDeleteDraft}
+            onDuplicate={handleDuplicateDraft}
+            onToggleFavorite={handleToggleDraftFavorite}
+            onAddToCalendar={handleAddDraftToCalendar}
           />
         )}
 

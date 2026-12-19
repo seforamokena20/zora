@@ -51,6 +51,7 @@ interface StrategyStudioScreenProps {
   }) => void;
   onSubmitForApproval: (strategyId: string) => void;
   onCloneNewDraft: (sourceStrategy: StrategyVersion) => void;
+  onSaveToDraftLibrary: (sourceStrategy: StrategyVersion) => void;
 }
 
 const BACKOFF_SCHEDULE = [1000, 2000, 3000, 5000];
@@ -66,6 +67,7 @@ export function StrategyStudioScreen({
   onRecordUnknownOutcome,
   onSubmitForApproval,
   onCloneNewDraft,
+  onSaveToDraftLibrary,
 }: StrategyStudioScreenProps) {
   const writable = canPerformWrite(role);
   const aiPermitted = canInvokeAi(role, aiEnabled);
@@ -559,6 +561,15 @@ export function StrategyStudioScreen({
                 >
                   <Copy className="w-3.5 h-3.5" />
                   <span>Create New Draft</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!writable}
+                  onClick={() => onSaveToDraftLibrary(selectedStrategy)}
+                  className="px-4 py-2 rounded-full bg-[#E3EAD8] hover:bg-[#C6D4B4] text-xs font-semibold text-[#263B1E] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Save to Draft Library</span>
                 </button>
               </div>
             </div>
